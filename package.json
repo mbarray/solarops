@@ -1,0 +1,42 @@
+{
+  "name": "solarops",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "db:reset": "node --experimental-sqlite scripts/reset-db.mjs",
+    "db:migrate-agadir": "node --experimental-sqlite scripts/migrate-agadir.mjs",
+    "db:migrate-names": "node --experimental-sqlite scripts/migrate-moroccan-names.mjs",
+    "db:migrate-emails": "node --experimental-sqlite scripts/migrate-moroccan-emails.mjs",
+    "db:generate-solar": "node --experimental-sqlite scripts/generate-solar-data.mjs",
+    "telemetry:hub": "node scripts/telemetry-hub.mjs",
+    "telemetry:simulate": "node scripts/inverter-simulator.mjs"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "date-fns": "^4.4.0",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^1.27.0",
+    "mqtt": "^5.15.2",
+    "next": "16.2.12",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "react-leaflet": "^5.0.0",
+    "ws": "^8.21.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/leaflet": "^1.9.21",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/ws": "^8.18.1",
+    "eslint": "^9",
+    "eslint-config-next": "16.2.12",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}
