@@ -4,15 +4,21 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useState,
   type ReactNode,
 } from "react";
-import { getMessages } from "@/lib/i18n/messages";
+import { getMessages, DEFAULT_LOCALE } from "@/lib/i18n/messages";
 import { interpolate } from "@/lib/i18n/format";
-import type { StationStatus, VisualizationMessages } from "@/lib/i18n/types";
+import type { Locale, StationStatus, VisualizationMessages } from "@/lib/i18n/types";
 import type { SunPhase } from "@/lib/solar/daytime";
 
+const STORAGE_KEY = "solarops-locale";
+
 interface LocaleContextValue {
+  locale: Locale;
+  setLocale: (locale: Locale) => void;
   messages: VisualizationMessages;
   t: (
     section: keyof VisualizationMessages,
@@ -25,9 +31,31 @@ interface LocaleContextValue {
 
 const LocaleContext = createContext<LocaleContextValue | null>(null);
 
-const messages = getMessages("en");
+function readStoredLocale(): Locale {
+  if (typeof window === "undefined") return DEFAULT_LOCALE;
+  const stored = localStorage.getItem(STORAGE_KEY);
+  return stored === "en" || stored === "fr" ? stored : DEFAULT_LOCALE;
+}
 
 export function LocaleProvider({ children }: { children: ReactNode }) {
+  const [locale, setLocaleState] = useState<Locale>(DEFAULT_LOCALE);
+
+  useEffect(() => {
+    setLocaleState(readStoredLocale());
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    localStorage.setItem(STORAGE_KEY, locale);
+    document.cookie = `${STORAGE_KEY}=${locale};path=/;max-age=31536000;SameSite=Lax`;
+  }, [locale]);
+
+  const setLocale = useCallback((next: Locale) => {
+    setLocaleState(next);
+  }, []);
+
+  const messages = useMemo(() => getMessages(locale), [locale]);
+
   const t = useCallback(
     (
       section: keyof VisualizationMessages,
@@ -38,12 +66,12 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       const template = group[key] ?? key;
       return vars ? interpolate(template, vars) : template;
     },
-    [],
+    [messages],
   );
 
   const phaseLabel = useCallback(
     (phase: SunPhase) => messages.sunPhase[phase],
-    [],
+    [messages],
   );
 
   const statusLabel = useCallback(
@@ -51,12 +79,12 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       const key = status as StationStatus;
       return messages.status[key] ?? status.replace(/_/g, " ");
     },
-    [],
+    [messages],
   );
 
   const value = useMemo(
-    () => ({ messages, t, phaseLabel, statusLabel }),
-    [t, phaseLabel, statusLabel],
+    () => ({ locale, setLocale, messages, t, phaseLabel, statusLabel }),
+    [locale, setLocale, messages, t, phaseLabel, statusLabel],
   );
 
   return (

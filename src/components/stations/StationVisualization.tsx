@@ -31,7 +31,7 @@ export function StationVisualization({
   lat: number;
   lng: number;
 }) {
-  const { messages } = useLocale();
+  const { messages, locale } = useLocale();
   const { live, applyTelemetry } = useStationSolarSimulation(station, solarConfig);
 
   const handleTelemetry = useCallback(
@@ -110,7 +110,7 @@ export function StationVisualization({
                     {messages.station.commissioned}
                   </dt>
                   <dd className="text-white">
-                    {formatLocalizedDate(station.commissioned_at)}
+                    {formatLocalizedDate(station.commissioned_at, locale)}
                   </dd>
                 </div>
               </div>
@@ -121,7 +121,7 @@ export function StationVisualization({
                     {messages.station.lastMaintenance}
                   </dt>
                   <dd className="text-white">
-                    {formatLocalizedDate(station.last_maintenance_at)}
+                    {formatLocalizedDate(station.last_maintenance_at, locale)}
                   </dd>
                 </div>
               </div>

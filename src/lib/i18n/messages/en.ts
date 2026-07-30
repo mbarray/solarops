@@ -6,6 +6,19 @@ export const en: VisualizationMessages = {
     refresh: "Refresh",
     refreshAria: "Data refresh interval",
     refreshSeconds: "{seconds} s",
+    english: "English",
+    french: "Français",
+  },
+  nav: {
+    dashboard: "Dashboard",
+    stations: "Stations",
+    fleetMap: "Fleet Map",
+    alerts: "Alerts",
+    maintenance: "Maintenance",
+    technicianTasks: "Technician Tasks",
+    liveTelemetry: "Live Telemetry",
+    users: "Users",
+    platformTagline: "Supervision Platform",
   },
   station: {
     backToStations: "Back to stations",
@@ -69,5 +82,31 @@ export const en: VisualizationMessages = {
     dawn: "Sunrise",
     day: "Daytime",
     dusk: "Sunset",
+  },
+  maintenanceAi: {
+    title: "AI Preventive Maintenance",
+    subtitle:
+      "Predictive risk scoring from telemetry, alerts, and asset health — optional LLM summary when OPENAI_API_KEY is set.",
+    refresh: "Refresh analysis",
+    scanning: "Running fleet scan…",
+    fleetInsight: "Fleet insight",
+    riskScore: "Risk score",
+    schedule: "Schedule",
+    noActions: "No preventive actions suggested.",
+    loadError: "Could not load analysis",
+    lastRun: "Last background scan",
+    backgroundNote: "Reports refresh automatically every 30 minutes or on demand.",
+    methodologyTitle: "How the AI engine works",
+    methodologyBody:
+      "SolarOps combines rule-based predictive scoring (telemetry drift, alerts, soiling model, days since service) with an optional LLM narrative when OPENAI_API_KEY is configured. Recommendations become preventive tickets in one click.",
+    dataSources: "Data sources",
+    forceScan: "Run full scan now",
+    bulkSchedule: "Schedule all high-priority items",
+    viewFull: "Open AI maintenance center",
+    stationAi: "AI station brief",
+  },
+  pages: {
+    maintenanceDescription:
+      "{active} active tickets · preventive & corrective work orders",
   },
 };

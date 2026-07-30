@@ -1,63 +1,9 @@
 import { NextResponse } from "next/server";
-import {
-  analyzeStationPreventive,
-  buildFleetSummary,
-  readingPerformanceMetrics,
-  type PreventiveMaintenanceReport,
-} from "@/lib/ai/preventive-maintenance";
-import { enrichReportWithLlm } from "@/lib/ai/llm-summary";
-import {
-  createMaintenanceTicket,
-  getAllAlerts,
-  getAllStations,
-  getAllTickets,
-  getStationReadings,
-  getStationSolarConfig,
-} from "@/lib/db/queries";
+import type { PreventiveRecommendation } from "@/lib/ai/preventive-maintenance";
+import { getPreventiveReport, runPreventiveScan } from "@/lib/ai/run-preventive-scan";
+import { createMaintenanceTicket } from "@/lib/db/queries";
 import { getUserFromRequest, requireApiRole } from "@/lib/auth/session";
-
-async function buildReport(stationId?: number): Promise<PreventiveMaintenanceReport> {
-  const stations = getAllStations().filter((s) =>
-    stationId ? s.id === stationId : true,
-  );
-  const alerts = getAllAlerts();
-  const tickets = getAllTickets();
-
-  const insights = stations.map((station) => {
-    const config = getStationSolarConfig(station.id);
-    const readings = getStationReadings(station.id, 48);
-    const pr = config?.performance_ratio ?? 0.82;
-    const metrics = readingPerformanceMetrics(
-      readings.map((r) => ({
-        power_output_kw: r.power_output_kw,
-        irradiance: r.irradiance,
-        capacity_kw: station.capacity_kw,
-      })),
-      station.capacity_kw,
-      pr,
-    );
-
-    return analyzeStationPreventive({
-      station,
-      config,
-      alerts,
-      tickets,
-      readingEfficiencyAvg: metrics.efficiencyAvg,
-      readingPerformanceRatio: metrics.performanceRatio,
-    });
-  });
-
-  insights.sort((a, b) => b.risk_score - a.risk_score);
-
-  const base: PreventiveMaintenanceReport = {
-    generated_at: new Date().toISOString(),
-    model: "solarops-predictive-v1",
-    fleet_summary: buildFleetSummary(insights),
-    stations: insights,
-  };
-
-  return enrichReportWithLlm(base);
-}
+import { getServerLocale } from "@/lib/i18n/server";
 
 export async function GET(request: Request) {
   const user = await getUserFromRequest(request);
@@ -69,10 +15,15 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const stationIdParam = searchParams.get("station_id");
   const stationId = stationIdParam ? Number(stationIdParam) : undefined;
+  const force = searchParams.get("force") === "1";
+  const locale = await getServerLocale();
 
-  const report = await buildReport(
-    stationId && Number.isFinite(stationId) ? stationId : undefined,
-  );
+  const report = await getPreventiveReport({
+    force,
+    stationId: stationId && Number.isFinite(stationId) ? stationId : undefined,
+    locale,
+  });
+
   return NextResponse.json(report);
 }
 
@@ -84,6 +35,7 @@ export async function POST(request: Request) {
   }
 
   let body: {
+    action?: string;
     station_id?: number;
     title?: string;
     description?: string;
@@ -96,6 +48,33 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
+  const locale = await getServerLocale();
+
+  if (body.action === "run_scan") {
+    const report = await runPreventiveScan({ locale, useLlm: true });
+    return NextResponse.json(report);
+  }
+
+  if (body.action === "bulk_schedule") {
+    const report = await getPreventiveReport({ force: true, locale });
+    const created: unknown[] = [];
+    const seen = new Set<string>();
+
+    for (const station of report.stations) {
+      if (!["critical", "high"].includes(station.risk_level)) continue;
+      for (const rec of station.recommendations) {
+        if (!["critical", "high"].includes(rec.priority)) continue;
+        const key = rec.id;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const ticket = scheduleFromRecommendation(station.station_id, rec);
+        created.push(ticket);
+      }
+    }
+
+    return NextResponse.json({ created: created.length, tickets: created });
+  }
+
   const { station_id, title, description, priority, suggested_days } = body;
   if (!station_id || !title || !description) {
     return NextResponse.json(
@@ -104,18 +83,33 @@ export async function POST(request: Request) {
     );
   }
 
-  const scheduled = new Date(
-    Date.now() + (suggested_days ?? 14) * 24 * 60 * 60 * 1000,
-  ).toISOString();
-
-  const ticket = createMaintenanceTicket({
-    station_id: Number(station_id),
+  const ticket = scheduleFromRecommendation(Number(station_id), {
     title,
     description,
-    priority: priority ?? "medium",
-    type: "preventive",
-    scheduled_date: scheduled,
+    priority: (priority ?? "medium") as PreventiveRecommendation["priority"],
+    suggested_days: suggested_days ?? 14,
   });
 
   return NextResponse.json({ ticket });
+}
+
+function scheduleFromRecommendation(
+  stationId: number,
+  rec: Pick<
+    PreventiveRecommendation,
+    "title" | "description" | "priority" | "suggested_days"
+  >,
+) {
+  const scheduled = new Date(
+    Date.now() + (rec.suggested_days ?? 14) * 24 * 60 * 60 * 1000,
+  ).toISOString();
+
+  return createMaintenanceTicket({
+    station_id: stationId,
+    title: rec.title,
+    description: rec.description,
+    priority: rec.priority,
+    type: "preventive",
+    scheduled_date: scheduled,
+  });
 }

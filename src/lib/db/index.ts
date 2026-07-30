@@ -125,6 +125,13 @@ CREATE TABLE IF NOT EXISTS weather_observations (
   source TEXT NOT NULL DEFAULT 'open-meteo',
   UNIQUE(region, timestamp)
 );
+
+CREATE TABLE IF NOT EXISTS preventive_ai_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  report_json TEXT NOT NULL,
+  model TEXT NOT NULL,
+  generated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `;
 
 function ensureInitialized(database: DatabaseSync): void {
@@ -142,6 +149,15 @@ function ensureInitialized(database: DatabaseSync): void {
   } catch {
     // column already exists
   }
+
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS preventive_ai_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      report_json TEXT NOT NULL,
+      model TEXT NOT NULL,
+      generated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
 
   const count = (
     database.prepare("SELECT COUNT(*) as count FROM stations").get() as {

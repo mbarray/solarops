@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import {
   LayoutDashboard,
@@ -5,25 +7,29 @@ import {
   Bell,
   Wrench,
   ClipboardList,
-  Zap,
   Radio,
   Map,
   Users,
+  Zap,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { navItemsForRole } from "@/lib/auth/permissions";
 import type { UserPublic } from "@/types";
 import { UserMenu } from "./UserMenu";
+import { useLocale } from "@/components/i18n/LocaleProvider";
+import { LocaleSwitcher } from "@/components/i18n/LocaleSwitcher";
+import { NAV_LABEL_KEY } from "@/lib/i18n/nav";
+import type { Permission } from "@/lib/auth/permissions";
 
 const ICONS = {
-  Dashboard: LayoutDashboard,
-  Stations: Sun,
-  "Fleet Map": Map,
-  Alerts: Bell,
-  Maintenance: Wrench,
-  "Technician Tasks": ClipboardList,
-  "Live Telemetry": Radio,
-  Users: Users,
+  dashboard: LayoutDashboard,
+  stations: Sun,
+  map: Map,
+  alerts: Bell,
+  maintenance: Wrench,
+  tasks: ClipboardList,
+  telemetry: Radio,
+  users: Users,
 } as const;
 
 export function Sidebar({
@@ -33,6 +39,7 @@ export function Sidebar({
   activePath: string;
   user: UserPublic;
 }) {
+  const { messages } = useLocale();
   const navItems = navItemsForRole(user.role);
 
   return (
@@ -45,13 +52,19 @@ export function Sidebar({
           <p className="text-sm font-semibold tracking-wide text-white">
             SolarOps
           </p>
-          <p className="text-xs text-slate-500">Supervision Platform</p>
+          <p className="text-xs text-slate-500">{messages.nav.platformTagline}</p>
         </div>
       </div>
 
+      <div className="px-4 pt-4">
+        <LocaleSwitcher className="w-full justify-center" />
+      </div>
+
       <nav className="flex-1 space-y-1 p-4">
-        {navItems.map(({ href, label }) => {
-          const Icon = ICONS[label as keyof typeof ICONS] ?? LayoutDashboard;
+        {navItems.map(({ href, permission }) => {
+          const Icon = ICONS[permission as keyof typeof ICONS] ?? LayoutDashboard;
+          const labelKey = NAV_LABEL_KEY[permission as Permission];
+          const label = messages.nav[labelKey];
           const active =
             href === "/"
               ? activePath === "/"

@@ -14,6 +14,7 @@ import type {
   TechnicianTask,
   WeatherObservation,
 } from "@/types";
+import type { PreventiveMaintenanceReport } from "@/lib/ai/preventive-maintenance";
 
 /** SQLite rows use non-plain prototypes; RSC requires plain objects for client props. */
 function toPlain<T>(value: T): T {
@@ -320,4 +321,29 @@ export function getDashboardStats(): DashboardStats {
         ? stations.reduce((sum, s) => sum + s.efficiency, 0) / stations.length
         : 0,
   };
+}
+
+export function savePreventiveReport(report: PreventiveMaintenanceReport): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO preventive_ai_reports (report_json, model, generated_at) VALUES (?, ?, ?)`,
+  ).run(JSON.stringify(report), report.model, report.generated_at);
+}
+
+export function getLatestPreventiveReport():
+  | PreventiveMaintenanceReport
+  | undefined {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT report_json, model, generated_at FROM preventive_ai_reports
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get() as
+    | { report_json: string; model: string; generated_at: string }
+    | undefined;
+
+  if (!row) return undefined;
+  const parsed = JSON.parse(row.report_json) as PreventiveMaintenanceReport;
+  return toPlain({ ...parsed, generated_at: row.generated_at, model: row.model });
 }

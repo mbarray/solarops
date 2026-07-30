@@ -30,12 +30,14 @@ export interface StationPreventiveInsight {
   risk_level: MaintenanceRiskLevel;
   factors: RiskFactor[];
   recommendations: PreventiveRecommendation[];
+  ai_summary?: string;
 }
 
 export interface PreventiveMaintenanceReport {
   generated_at: string;
   model: string;
   fleet_summary: string;
+  data_sources?: string[];
   stations: StationPreventiveInsight[];
 }
 
@@ -302,13 +304,22 @@ export function analyzeStationPreventive(
   };
 }
 
-export function buildFleetSummary(stations: StationPreventiveInsight[]): string {
-  if (stations.length === 0) return "No stations in fleet.";
+export function buildFleetSummary(
+  stations: StationPreventiveInsight[],
+  locale: "en" | "fr" = "fr",
+): string {
+  if (stations.length === 0) {
+    return locale === "fr" ? "Aucune centrale dans le parc." : "No stations in fleet.";
+  }
   const critical = stations.filter((s) => s.risk_level === "critical").length;
   const high = stations.filter((s) => s.risk_level === "high").length;
   const top = [...stations].sort((a, b) => b.risk_score - a.risk_score).slice(0, 3);
   const names = top.map((s) => `${s.station_name} (${s.risk_score})`).join(", ");
-  return `AI preventive scan: ${critical} critical and ${high} high-risk sites. Priority focus: ${names}. Recommend scheduling cleaning and inverter diagnostics before peak summer irradiance.`;
+
+  if (locale === "en") {
+    return `AI preventive scan: ${critical} critical and ${high} high-risk sites. Priority focus: ${names}. Schedule cleaning and inverter diagnostics before peak summer irradiance.`;
+  }
+  return `Analyse préventive IA : ${critical} site(s) critique(s) et ${high} à risque élevé. Priorité : ${names}. Planifier nettoyage et diagnostic onduleurs avant le pic estival.`;
 }
 
 export function readingPerformanceMetrics(

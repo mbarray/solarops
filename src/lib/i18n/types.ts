@@ -1,12 +1,22 @@
 import type { SunPhase } from "@/lib/solar/daytime";
 
-export type Locale = "en";
+export type Locale = "en" | "fr";
 
 export interface LocaleMeta {
   code: Locale;
   label: string;
   dir: "ltr" | "rtl";
 }
+
+export type NavPermissionKey =
+  | "dashboard"
+  | "stations"
+  | "map"
+  | "alerts"
+  | "maintenance"
+  | "tasks"
+  | "telemetry"
+  | "users";
 
 export type StationStatus = "online" | "offline" | "degraded" | "maintenance";
 
@@ -16,6 +26,19 @@ export interface VisualizationMessages {
     refresh: string;
     refreshAria: string;
     refreshSeconds: string;
+    english: string;
+    french: string;
+  };
+  nav: {
+    dashboard: string;
+    stations: string;
+    fleetMap: string;
+    alerts: string;
+    maintenance: string;
+    technicianTasks: string;
+    liveTelemetry: string;
+    users: string;
+    platformTagline: string;
   };
   station: {
     backToStations: string;
@@ -70,4 +93,27 @@ export interface VisualizationMessages {
     trackingFixed: string;
   };
   sunPhase: Record<SunPhase, string>;
+  maintenanceAi: {
+    title: string;
+    subtitle: string;
+    refresh: string;
+    scanning: string;
+    fleetInsight: string;
+    riskScore: string;
+    schedule: string;
+    noActions: string;
+    loadError: string;
+    lastRun: string;
+    backgroundNote: string;
+    methodologyTitle: string;
+    methodologyBody: string;
+    dataSources: string;
+    forceScan: string;
+    bulkSchedule: string;
+    viewFull: string;
+    stationAi: string;
+  };
+  pages: {
+    maintenanceDescription: string;
+  };
 }

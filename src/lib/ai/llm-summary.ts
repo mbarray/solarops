@@ -4,9 +4,15 @@ const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 
 export async function enrichReportWithLlm(
   report: PreventiveMaintenanceReport,
+  locale: "en" | "fr" = "fr",
 ): Promise<PreventiveMaintenanceReport> {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) return report;
+
+  const systemFr =
+    "Tu es ingénieur O&M solaire pour le parc PV d'Agadir, Maroc. Rédige 2 phrases concises pour les opérateurs : priorités de maintenance préventive. Pas de listes à puces.";
+  const systemEn =
+    "You are a solar O&M engineer for utility-scale PV in Morocco (Agadir region). Write 2 concise sentences for operators: fleet preventive maintenance priorities. No bullet lists.";
 
   const payload = {
     model: process.env.OPENAI_MODEL ?? "gpt-4o-mini",
@@ -15,8 +21,7 @@ export async function enrichReportWithLlm(
     messages: [
       {
         role: "system",
-        content:
-          "You are a solar O&M engineer for utility-scale PV in Morocco (Agadir region). Write 2 concise sentences for operators: fleet preventive maintenance priorities. No bullet lists.",
+        content: locale === "fr" ? systemFr : systemEn,
       },
       {
         role: "user",

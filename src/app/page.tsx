@@ -11,6 +11,7 @@ import {
 import { formatPercent } from "@/lib/utils";
 import { Bell, Wrench, Activity, AlertTriangle } from "lucide-react";
 import Link from "next/link";
+import { PreventiveMaintenanceWidget } from "@/components/maintenance/PreventiveMaintenanceWidget";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,10 @@ export default function DashboardPage() {
       description="Real-time overview of your solar fleet"
     >
       <LiveDashboardStats initialStats={stats} initialStations={stations} />
+
+      <div className="mt-8">
+        <PreventiveMaintenanceWidget />
+      </div>
 
       <div className="mt-8 grid gap-4 sm:grid-cols-2">
         <StatCard

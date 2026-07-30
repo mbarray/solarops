@@ -1,11 +1,22 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { formatDistanceToNow } from "date-fns";
+import { fr, enUS } from "date-fns/locale";
 import type { PreventiveMaintenanceReport } from "@/lib/ai/preventive-maintenance";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { cn } from "@/lib/utils";
-import { Brain, Loader2, Sparkles, TicketPlus } from "lucide-react";
+import {
+  Brain,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  Sparkles,
+  TicketPlus,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useLocale } from "@/components/i18n/LocaleProvider";
 
 function riskBarColor(level: string): string {
   switch (level) {
@@ -20,33 +31,82 @@ function riskBarColor(level: string): string {
   }
 }
 
-export function PreventiveMaintenanceAI({ canCreateTicket }: { canCreateTicket: boolean }) {
+export function PreventiveMaintenanceAI({
+  canCreateTicket,
+  compact = false,
+}: {
+  canCreateTicket: boolean;
+  compact?: boolean;
+}) {
   const router = useRouter();
+  const { messages, statusLabel, locale } = useLocale();
+  const m = messages.maintenanceAi;
+  const dateLocale = locale === "fr" ? fr : enUS;
+
   const [report, setReport] = useState<PreventiveMaintenanceReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creatingId, setCreatingId] = useState<string | null>(null);
+  const [showMethodology, setShowMethodology] = useState(!compact);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/maintenance/ai");
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error ?? "Analysis failed");
+  const load = useCallback(
+    async (force = false) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const q = force ? "?force=1" : "";
+        const res = await fetch(`/api/maintenance/ai${q}`);
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error ?? m.loadError);
+        }
+        setReport(await res.json());
+      } catch (e) {
+        setError(e instanceof Error ? e.message : m.loadError);
+      } finally {
+        setLoading(false);
       }
+    },
+    [m.loadError],
+  );
+
+  useEffect(() => {
+    load(false);
+  }, [load]);
+
+  async function forceScan() {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/maintenance/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "run_scan" }),
+      });
+      if (!res.ok) throw new Error(m.loadError);
       setReport(await res.json());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Analysis failed");
+      setError(e instanceof Error ? e.message : m.loadError);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  async function bulkSchedule() {
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/maintenance/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "bulk_schedule" }),
+      });
+      if (!res.ok) throw new Error(m.loadError);
+      router.refresh();
+      await load(true);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   async function createTicket(
     stationId: number,
@@ -71,12 +131,16 @@ export function PreventiveMaintenanceAI({ canCreateTicket }: { canCreateTicket: 
           suggested_days: rec.suggested_days,
         }),
       });
-      if (!res.ok) throw new Error("Could not create ticket");
+      if (!res.ok) throw new Error(m.loadError);
       router.refresh();
     } finally {
       setCreatingId(null);
     }
   }
+
+  const stations = compact
+    ? (report?.stations.filter((s) => s.risk_level !== "low").slice(0, 3) ?? [])
+    : (report?.stations ?? []);
 
   return (
     <section className="rounded-xl border border-violet-500/25 bg-gradient-to-br from-violet-950/40 to-slate-900/80 p-6 ring-1 ring-inset ring-violet-500/20">
@@ -84,49 +148,96 @@ export function PreventiveMaintenanceAI({ canCreateTicket }: { canCreateTicket: 
         <div>
           <div className="flex items-center gap-2 text-violet-300">
             <Brain className="h-5 w-5" />
-            <h2 className="text-lg font-semibold text-white">AI Preventive Maintenance</h2>
+            <h2 className="text-lg font-semibold text-white">{m.title}</h2>
           </div>
-          <p className="mt-1 text-sm text-slate-400">
-            Predictive risk scoring from telemetry, alerts, and asset health — optional LLM
-            summary when <code className="text-violet-300">OPENAI_API_KEY</code> is set.
-          </p>
+          <p className="mt-1 text-sm text-slate-400">{m.subtitle}</p>
+          <p className="mt-1 text-xs text-slate-500">{m.backgroundNote}</p>
         </div>
-        <button
-          type="button"
-          onClick={load}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-1.5 text-sm text-violet-200 hover:bg-violet-500/20 disabled:opacity-50"
-        >
-          {loading ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Sparkles className="h-4 w-4" />
-          )}
-          Refresh analysis
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {compact ? (
+            <Link
+              href="/maintenance/ai"
+              className="rounded-lg border border-violet-500/40 px-3 py-1.5 text-sm text-violet-200 hover:bg-violet-500/10"
+            >
+              {m.viewFull}
+            </Link>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => forceScan()}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-1.5 text-sm text-violet-200 hover:bg-violet-500/20 disabled:opacity-50"
+          >
+            {loading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Sparkles className="h-4 w-4" />
+            )}
+            {m.forceScan}
+          </button>
+          {canCreateTicket && !compact ? (
+            <button
+              type="button"
+              onClick={bulkSchedule}
+              disabled={bulkBusy || loading}
+              className="inline-flex items-center gap-2 rounded-lg bg-amber-600/90 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-500 disabled:opacity-50"
+            >
+              <TicketPlus className="h-4 w-4" />
+              {m.bulkSchedule}
+            </button>
+          ) : null}
+        </div>
       </div>
 
-      {loading && !report ? (
-        <p className="mt-6 text-sm text-slate-500">Running fleet scan…</p>
+      {!compact ? (
+        <button
+          type="button"
+          onClick={() => setShowMethodology((v) => !v)}
+          className="mt-4 flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2 text-left text-sm text-slate-300"
+        >
+          {m.methodologyTitle}
+          {showMethodology ? (
+            <ChevronUp className="h-4 w-4" />
+          ) : (
+            <ChevronDown className="h-4 w-4" />
+          )}
+        </button>
+      ) : null}
+      {showMethodology && !compact ? (
+        <p className="mt-2 text-sm leading-relaxed text-slate-400">{m.methodologyBody}</p>
       ) : null}
 
-      {error ? (
-        <p className="mt-6 text-sm text-red-400">{error}</p>
+      {loading && !report ? (
+        <p className="mt-6 text-sm text-slate-500">{m.scanning}</p>
       ) : null}
+
+      {error ? <p className="mt-6 text-sm text-red-400">{error}</p> : null}
 
       {report ? (
         <>
           <div className="mt-5 rounded-lg border border-slate-800 bg-slate-950/50 p-4">
             <p className="text-xs uppercase tracking-wide text-slate-500">
-              Fleet insight · {report.model}
+              {m.fleetInsight} · {report.model}
+            </p>
+            <p className="mt-1 text-xs text-slate-600">
+              {m.lastRun}{" "}
+              {formatDistanceToNow(new Date(report.generated_at), {
+                addSuffix: true,
+                locale: dateLocale,
+              })}
             </p>
             <p className="mt-2 text-sm leading-relaxed text-slate-200">
               {report.fleet_summary}
             </p>
+            {report.data_sources?.length ? (
+              <p className="mt-3 text-xs text-slate-500">
+                {m.dataSources}: {report.data_sources.join(" · ")}
+              </p>
+            ) : null}
           </div>
 
           <div className="mt-6 space-y-4">
-            {report.stations.map((station) => (
+            {stations.map((station) => (
               <div
                 key={station.station_id}
                 className="rounded-lg border border-slate-800 bg-slate-900/60 p-4"
@@ -135,33 +246,52 @@ export function PreventiveMaintenanceAI({ canCreateTicket }: { canCreateTicket: 
                   <div>
                     <h3 className="font-medium text-white">{station.station_name}</h3>
                     <p className="text-xs text-slate-500">
-                      Risk score {station.risk_score}/100
+                      {m.riskScore} {station.risk_score}/100
                     </p>
                   </div>
-                  <StatusBadge status={station.risk_level} label={station.risk_level} />
+                  <StatusBadge
+                    status={station.risk_level}
+                    label={statusLabel(station.risk_level)}
+                  />
                 </div>
+
+                {station.ai_summary ? (
+                  <p className="mt-2 text-xs leading-relaxed text-violet-200/90">
+                    <span className="font-medium text-violet-300">{m.stationAi}: </span>
+                    {station.ai_summary}
+                  </p>
+                ) : null}
 
                 <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
                   <div
-                    className={cn("h-full rounded-full transition-all", riskBarColor(station.risk_level))}
+                    className={cn(
+                      "h-full rounded-full transition-all",
+                      riskBarColor(station.risk_level),
+                    )}
                     style={{ width: `${station.risk_score}%` }}
                   />
                 </div>
 
                 {station.factors.length > 0 ? (
                   <ul className="mt-3 space-y-1 text-xs text-slate-400">
-                    {station.factors.slice(0, 4).map((f) => (
-                      <li key={f.label}>
-                        <span className="text-slate-300">{f.label}</span> (+{f.impact}) —{" "}
-                        {f.detail}
-                      </li>
-                    ))}
+                    {(compact ? station.factors.slice(0, 2) : station.factors.slice(0, 5)).map(
+                      (f) => (
+                        <li key={f.label}>
+                          <span className="text-slate-300">{f.label}</span> (
+                          {f.impact > 0 ? "+" : ""}
+                          {f.impact}) — {f.detail}
+                        </li>
+                      ),
+                    )}
                   </ul>
                 ) : null}
 
                 {station.recommendations.length > 0 ? (
                   <div className="mt-4 space-y-2">
-                    {station.recommendations.slice(0, 2).map((rec) => (
+                    {(compact
+                      ? station.recommendations.slice(0, 1)
+                      : station.recommendations
+                    ).map((rec) => (
                       <div
                         key={rec.id}
                         className="flex flex-wrap items-start justify-between gap-2 rounded-md border border-slate-800 bg-slate-950/40 px-3 py-2"
@@ -178,14 +308,14 @@ export function PreventiveMaintenanceAI({ canCreateTicket }: { canCreateTicket: 
                             className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-600/90 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-50"
                           >
                             <TicketPlus className="h-3.5 w-3.5" />
-                            Schedule
+                            {m.schedule}
                           </button>
                         ) : null}
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p className="mt-3 text-xs text-emerald-500/90">No preventive actions suggested.</p>
+                  <p className="mt-3 text-xs text-emerald-500/90">{m.noActions}</p>
                 )}
               </div>
             ))}
