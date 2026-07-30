@@ -45,6 +45,12 @@ export function statusColor(
     case "critical":
     case "open":
       return "red";
+    case "high":
+      return "amber";
+    case "medium":
+      return "amber";
+    case "low":
+      return "green";
     case "maintenance":
     case "pending":
       return "blue";

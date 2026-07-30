@@ -158,6 +158,38 @@ export function updateTicketStatus(
   return getTicketById(id);
 }
 
+export function createMaintenanceTicket(input: {
+  station_id: number;
+  title: string;
+  description: string;
+  priority: string;
+  type?: string;
+  scheduled_date?: string;
+}): MaintenanceTicket {
+  const db = getDb();
+  const scheduled =
+    input.scheduled_date ??
+    new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+
+  const result = db
+    .prepare(
+      `INSERT INTO maintenance_tickets (station_id, title, description, priority, status, type, scheduled_date)
+       VALUES (?, ?, ?, ?, 'scheduled', ?, ?)`,
+    )
+    .run(
+      input.station_id,
+      input.title,
+      input.description,
+      input.priority,
+      input.type ?? "preventive",
+      scheduled,
+    );
+
+  const ticket = getTicketById(Number(result.lastInsertRowid));
+  if (!ticket) throw new Error("Failed to create ticket");
+  return ticket;
+}
+
 export function getAllTasks(status?: string): TechnicianTask[] {
   const db = getDb();
   const sql = status

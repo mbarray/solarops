@@ -1,4 +1,5 @@
 import { AppShell } from "@/components/layout/AppShell";
+import { PreventiveMaintenanceAI } from "@/components/maintenance/PreventiveMaintenanceAI";
 import { TicketCard } from "@/components/maintenance/TicketCard";
 import { getAllTickets } from "@/lib/db/queries";
 import { requirePermission } from "@/lib/auth/session";
@@ -19,7 +20,9 @@ export default async function MaintenancePage() {
       title="Maintenance"
       description={`${active} active tickets · preventive & corrective work orders`}
     >
-      <div className="space-y-4">
+      <div className="space-y-6">
+        <PreventiveMaintenanceAI canCreateTicket={canManageTickets(user.role)} />
+        <div className="space-y-4">
         {tickets.map((ticket) => (
           <TicketCard
             key={ticket.id}
@@ -27,6 +30,7 @@ export default async function MaintenancePage() {
             canManage={canManageTickets(user.role)}
           />
         ))}
+        </div>
       </div>
     </AppShell>
   );
