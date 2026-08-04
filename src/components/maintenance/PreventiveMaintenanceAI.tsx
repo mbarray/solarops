@@ -4,11 +4,18 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import { fr, enUS } from "date-fns/locale";
-import type { PreventiveMaintenanceReport } from "@/lib/ai/preventive-maintenance";
+import {
+  findCoveringTicket,
+  type PreventiveMaintenanceReport,
+} from "@/lib/ai/preventive-maintenance";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { ScheduleRecommendationForm } from "@/components/maintenance/ScheduleRecommendationForm";
 import { cn } from "@/lib/utils";
+import { interpolate } from "@/lib/i18n/format";
+import type { MaintenanceTicket } from "@/types";
 import {
   Brain,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Loader2,
@@ -34,19 +41,31 @@ function riskBarColor(level: string): string {
 export function PreventiveMaintenanceAI({
   canCreateTicket,
   compact = false,
+  technicians = [],
+  tickets = [],
+  onTicketCreated,
 }: {
   canCreateTicket: boolean;
   compact?: boolean;
+  technicians?: Array<{ name: string }>;
+  /** Live maintenance tickets — used to replace Schedule with ticket status. */
+  tickets?: MaintenanceTicket[];
+  onTicketCreated?: () => void;
 }) {
   const router = useRouter();
   const { messages, statusLabel, locale } = useLocale();
   const m = messages.maintenanceAi;
+  const t = messages.tickets;
   const dateLocale = locale === "fr" ? fr : enUS;
 
   const [report, setReport] = useState<PreventiveMaintenanceReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [creatingId, setCreatingId] = useState<string | null>(null);
+  const [schedulingRecId, setSchedulingRecId] = useState<string | null>(null);
+  const [scheduledRecIds, setScheduledRecIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [showMethodology, setShowMethodology] = useState(!compact);
   const [bulkBusy, setBulkBusy] = useState(false);
 
@@ -56,7 +75,9 @@ export function PreventiveMaintenanceAI({
       setError(null);
       try {
         const q = force ? "?force=1" : "";
-        const res = await fetch(`/api/maintenance/ai${q}`);
+        const res = await fetch(`/api/maintenance/ai${q}`, {
+          headers: { "Accept-Language": locale },
+        });
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           throw new Error(data.error ?? m.loadError);
@@ -68,11 +89,20 @@ export function PreventiveMaintenanceAI({
         setLoading(false);
       }
     },
-    [m.loadError],
+    [m.loadError, locale],
   );
 
   useEffect(() => {
     load(false);
+  }, [load]);
+
+  // After completing work on /tasks or /maintenance, refresh AI risk on focus.
+  useEffect(() => {
+    const onFocus = () => {
+      void load(true);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [load]);
 
   async function forceScan() {
@@ -105,36 +135,6 @@ export function PreventiveMaintenanceAI({
       await load(true);
     } finally {
       setBulkBusy(false);
-    }
-  }
-
-  async function createTicket(
-    stationId: number,
-    rec: {
-      id: string;
-      title: string;
-      description: string;
-      priority: string;
-      suggested_days: number;
-    },
-  ) {
-    setCreatingId(rec.id);
-    try {
-      const res = await fetch("/api/maintenance/ai", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          station_id: stationId,
-          title: rec.title,
-          description: rec.description,
-          priority: rec.priority,
-          suggested_days: rec.suggested_days,
-        }),
-      });
-      if (!res.ok) throw new Error(m.loadError);
-      router.refresh();
-    } finally {
-      setCreatingId(null);
     }
   }
 
@@ -204,7 +204,24 @@ export function PreventiveMaintenanceAI({
         </button>
       ) : null}
       {showMethodology && !compact ? (
-        <p className="mt-2 text-sm leading-relaxed text-slate-400">{m.methodologyBody}</p>
+        <p className="mt-2 text-sm leading-relaxed text-slate-400">
+          {m.methodologyBody}
+        </p>
+      ) : null}
+
+      {successMessage ? (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            {successMessage}
+          </span>
+          <Link
+            href="/maintenance"
+            className="font-medium text-amber-300 hover:text-amber-200"
+          >
+            {m.scheduleSuccessLink} →
+          </Link>
+        </div>
       ) : null}
 
       {loading && !report ? (
@@ -244,7 +261,9 @@ export function PreventiveMaintenanceAI({
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="font-medium text-white">{station.station_name}</h3>
+                    <h3 className="font-medium text-white">
+                      {station.station_name}
+                    </h3>
                     <p className="text-xs text-slate-500">
                       {m.riskScore} {station.risk_score}/100
                     </p>
@@ -257,7 +276,9 @@ export function PreventiveMaintenanceAI({
 
                 {station.ai_summary ? (
                   <p className="mt-2 text-xs leading-relaxed text-violet-200/90">
-                    <span className="font-medium text-violet-300">{m.stationAi}: </span>
+                    <span className="font-medium text-violet-300">
+                      {m.stationAi}:{" "}
+                    </span>
                     {station.ai_summary}
                   </p>
                 ) : null}
@@ -274,15 +295,16 @@ export function PreventiveMaintenanceAI({
 
                 {station.factors.length > 0 ? (
                   <ul className="mt-3 space-y-1 text-xs text-slate-400">
-                    {(compact ? station.factors.slice(0, 2) : station.factors.slice(0, 5)).map(
-                      (f) => (
-                        <li key={f.label}>
-                          <span className="text-slate-300">{f.label}</span> (
-                          {f.impact > 0 ? "+" : ""}
-                          {f.impact}) — {f.detail}
-                        </li>
-                      ),
-                    )}
+                    {(compact
+                      ? station.factors.slice(0, 2)
+                      : station.factors.slice(0, 5)
+                    ).map((f) => (
+                      <li key={f.label}>
+                        <span className="text-slate-300">{f.label}</span> (
+                        {f.impact > 0 ? "+" : ""}
+                        {f.impact}) — {f.detail}
+                      </li>
+                    ))}
                   </ul>
                 ) : null}
 
@@ -291,28 +313,94 @@ export function PreventiveMaintenanceAI({
                     {(compact
                       ? station.recommendations.slice(0, 1)
                       : station.recommendations
-                    ).map((rec) => (
-                      <div
-                        key={rec.id}
-                        className="flex flex-wrap items-start justify-between gap-2 rounded-md border border-slate-800 bg-slate-950/40 px-3 py-2"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-slate-200">{rec.title}</p>
-                          <p className="mt-0.5 text-xs text-slate-500">{rec.description}</p>
+                    ).map((rec) => {
+                      const covering = findCoveringTicket(
+                        tickets.filter(
+                          (ticket) =>
+                            Number(ticket.station_id) ===
+                            Number(station.station_id),
+                        ),
+                        rec.category,
+                      );
+                      const isScheduled =
+                        scheduledRecIds.has(rec.id) || Boolean(covering);
+                      const isOpen = schedulingRecId === rec.id;
+                      const coveringStatus = covering?.status;
+
+                      return (
+                        <div
+                          key={rec.id}
+                          className="rounded-md border border-slate-800 bg-slate-950/40 px-3 py-2"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-medium text-slate-200">
+                                {rec.title}
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-500">
+                                {rec.description}
+                              </p>
+                              {covering ? (
+                                <p className="mt-1 text-xs text-amber-300/90">
+                                  {interpolate(t.ticketRef, {
+                                    id: covering.id,
+                                  })}{" "}
+                                  · {statusLabel(covering.status)}
+                                  {covering.assigned_to
+                                    ? ` · ${covering.assigned_to}`
+                                    : ""}
+                                </p>
+                              ) : null}
+                            </div>
+                            {canCreateTicket ? (
+                              isScheduled ? (
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-300 ring-1 ring-sky-500/30">
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  {coveringStatus
+                                    ? statusLabel(coveringStatus)
+                                    : t.statusScheduled}
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSchedulingRecId((id) =>
+                                      id === rec.id ? null : rec.id,
+                                    )
+                                  }
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-600/90 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-500"
+                                >
+                                  <TicketPlus className="h-3.5 w-3.5" />
+                                  {isOpen ? t.cancel : m.schedule}
+                                </button>
+                              )
+                            ) : null}
+                          </div>
+
+                          {canCreateTicket && isOpen && !isScheduled ? (
+                            <ScheduleRecommendationForm
+                              stationId={station.station_id}
+                              recommendation={rec}
+                              technicians={technicians}
+                              onCancel={() => setSchedulingRecId(null)}
+                              onScheduled={() => {
+                                setSchedulingRecId(null);
+                                setScheduledRecIds((prev) =>
+                                  new Set(prev).add(rec.id),
+                                );
+                                setSuccessMessage(
+                                  interpolate(m.scheduleSuccess, {
+                                    station: station.station_name,
+                                  }),
+                                );
+                                onTicketCreated?.();
+                                router.refresh();
+                              }}
+                            />
+                          ) : null}
                         </div>
-                        {canCreateTicket ? (
-                          <button
-                            type="button"
-                            disabled={creatingId === rec.id}
-                            onClick={() => createTicket(station.station_id, rec)}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-600/90 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-50"
-                          >
-                            <TicketPlus className="h-3.5 w-3.5" />
-                            {m.schedule}
-                          </button>
-                        ) : null}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ) : (
                   <p className="mt-3 text-xs text-emerald-500/90">{m.noActions}</p>

@@ -3,7 +3,7 @@
 import { useCallback, useMemo } from "react";
 import { StationCard } from "@/components/stations/StationCard";
 import { RefreshIntervalControl } from "@/components/ui/RefreshIntervalControl";
-import { useFleetSolarSimulation } from "@/hooks/useFleetSolarSimulation";
+import { useLiveFleet } from "@/hooks/useLiveFleet";
 import { useTelemetry } from "@/hooks/useTelemetry";
 import type { Station, TelemetryEvent } from "@/types";
 
@@ -12,7 +12,7 @@ export function LiveStationsGrid({
 }: {
   initialStations: Station[];
 }) {
-  const { stations, applyTelemetry } = useFleetSolarSimulation(initialStations);
+  const { stations, applyTelemetry } = useLiveFleet(initialStations);
 
   const handleEvent = useCallback(
     (event: TelemetryEvent) => {
@@ -41,9 +41,9 @@ export function LiveStationsGrid({
         <RefreshIntervalControl />
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      {sorted.map((station) => (
-        <StationCard key={station.id} station={station} live />
-      ))}
+        {sorted.map((station) => (
+          <StationCard key={station.id} station={station} live />
+        ))}
       </div>
     </>
   );

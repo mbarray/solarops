@@ -27,7 +27,7 @@ export async function GET(request: Request) {
   }
 
   const stations = getAllStations();
-  const stats = getDashboardStats();
+  const stats = await getDashboardStats();
   return NextResponse.json({
     fleet_output_kw: stats.currentOutputKw,
     stations: stations.map((s) => ({

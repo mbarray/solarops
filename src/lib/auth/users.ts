@@ -1,9 +1,11 @@
-import { randomBytes } from "node:crypto";
 import { getDb } from "@/lib/db/index";
+import { getCachedDirectory } from "@/lib/db/directory-store";
 import { hashPassword, verifyPassword } from "./password";
+import {
+  createSignedSessionToken,
+  verifySignedSessionToken,
+} from "./signed-session";
 import type { Role, User, UserPublic } from "@/types";
-
-const SESSION_DAYS = 7;
 
 function toPlain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -20,14 +22,25 @@ function toPublic(user: User): UserPublic {
 }
 
 export function getUserByEmail(email: string): User | undefined {
+  const normalized = email.trim().toLowerCase();
+  const cached = getCachedDirectory();
+  if (cached) {
+    const user = cached.users.find((u) => u.email === normalized);
+    return user ? toPlain(user) : undefined;
+  }
   const db = getDb();
-  const row = db.prepare("SELECT * FROM users WHERE email = ?").get(email) as
-    | User
-    | undefined;
+  const row = db
+    .prepare("SELECT * FROM users WHERE email = ?")
+    .get(normalized) as User | undefined;
   return row ? toPlain(row) : undefined;
 }
 
 export function getUserById(id: number): User | undefined {
+  const cached = getCachedDirectory();
+  if (cached) {
+    const user = cached.users.find((u) => Number(u.id) === Number(id));
+    return user ? toPlain(user) : undefined;
+  }
   const db = getDb();
   const row = db.prepare("SELECT * FROM users WHERE id = ?").get(id) as
     | User
@@ -36,43 +49,35 @@ export function getUserById(id: number): User | undefined {
 }
 
 export function getAllUsers(): UserPublic[] {
+  const cached = getCachedDirectory();
+  if (cached) {
+    return toPlain(
+      [...cached.users]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(toPublic),
+    );
+  }
   const db = getDb();
   return toPlain(
-    db.prepare("SELECT id, email, name, role, created_at FROM users ORDER BY name").all() as UserPublic[],
+    db
+      .prepare(
+        "SELECT id, email, name, role, created_at FROM users ORDER BY name",
+      )
+      .all() as UserPublic[],
   );
 }
 
-export function createSession(userId: number): string {
-  const db = getDb();
-  const token = randomBytes(32).toString("hex");
-  const expiresAt = new Date(
-    Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000,
-  ).toISOString();
-
-  db.prepare(
-    "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
-  ).run(token, userId, expiresAt);
-
-  return token;
+export function createSession(user: UserPublic): string {
+  // Signed cookie payload — no shared DB required (critical on Vercel).
+  return createSignedSessionToken(user);
 }
 
-export function deleteSession(token: string): void {
-  const db = getDb();
-  db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
+export function deleteSession(_token: string): void {
+  // Sessions are stateless; logout clears the cookie only.
 }
 
 export function getUserBySessionToken(token: string): UserPublic | null {
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT u.id, u.email, u.name, u.role, u.created_at
-       FROM sessions s
-       JOIN users u ON u.id = s.user_id
-       WHERE s.token = ? AND s.expires_at > datetime('now')`,
-    )
-    .get(token) as UserPublic | undefined;
-
-  return row ? toPlain(row) : null;
+  return verifySignedSessionToken(token);
 }
 
 export function authenticate(

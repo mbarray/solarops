@@ -33,8 +33,10 @@ export function StatusBadge({
 
 export function SeverityBadge({
   severity,
+  label,
 }: {
   severity: string;
+  label?: string;
 }) {
   const color = statusColor(severity);
   return (
@@ -44,7 +46,7 @@ export function SeverityBadge({
         colorMap[color],
       )}
     >
-      {severity}
+      {label ?? severity}
     </span>
   );
 }

@@ -4,6 +4,7 @@ import { getPreventiveReport, runPreventiveScan } from "@/lib/ai/run-preventive-
 import { createMaintenanceTicket } from "@/lib/db/queries";
 import { getUserFromRequest, requireApiRole } from "@/lib/auth/session";
 import { getServerLocale } from "@/lib/i18n/server";
+import { revalidateOpsPages } from "@/lib/ops/revalidate-ops";
 
 export async function GET(request: Request) {
   const user = await getUserFromRequest(request);
@@ -41,6 +42,9 @@ export async function POST(request: Request) {
     description?: string;
     priority?: string;
     suggested_days?: number;
+    scheduled_date?: string;
+    assigned_to?: string;
+    notes?: string;
   };
   try {
     body = await request.json();
@@ -67,7 +71,10 @@ export async function POST(request: Request) {
         const key = rec.id;
         if (seen.has(key)) continue;
         seen.add(key);
-        const ticket = scheduleFromRecommendation(station.station_id, rec);
+        const ticket = await scheduleFromRecommendation(
+          station.station_id,
+          rec,
+        );
         created.push(ticket);
       }
     }
@@ -75,7 +82,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ created: created.length, tickets: created });
   }
 
-  const { station_id, title, description, priority, suggested_days } = body;
+  const {
+    station_id,
+    title,
+    description,
+    priority,
+    suggested_days,
+    scheduled_date,
+    assigned_to,
+    notes,
+  } = body;
+
   if (!station_id || !title || !description) {
     return NextResponse.json(
       { error: "station_id, title, and description required" },
@@ -83,26 +100,53 @@ export async function POST(request: Request) {
     );
   }
 
-  const ticket = scheduleFromRecommendation(Number(station_id), {
-    title,
-    description,
-    priority: (priority ?? "medium") as PreventiveRecommendation["priority"],
-    suggested_days: suggested_days ?? 14,
-  });
+  if (!assigned_to?.trim() || !scheduled_date) {
+    return NextResponse.json(
+      { error: "scheduled_date and assigned_to required" },
+      { status: 400 },
+    );
+  }
 
-  return NextResponse.json({ ticket });
+  try {
+    const ticket = await scheduleFromRecommendation(Number(station_id), {
+      title,
+      description,
+      priority: (priority ?? "medium") as PreventiveRecommendation["priority"],
+      suggested_days: suggested_days ?? 14,
+      scheduled_date,
+      assigned_to: assigned_to.trim(),
+      notes,
+    });
+    revalidateOpsPages();
+    return NextResponse.json({ ticket });
+  } catch (error) {
+    console.error("scheduleFromRecommendation failed", error);
+    return NextResponse.json(
+      {
+        error:
+          error instanceof Error ? error.message : "Could not schedule ticket",
+      },
+      { status: 500 },
+    );
+  }
 }
 
-function scheduleFromRecommendation(
+async function scheduleFromRecommendation(
   stationId: number,
   rec: Pick<
     PreventiveRecommendation,
     "title" | "description" | "priority" | "suggested_days"
-  >,
+  > & {
+    scheduled_date?: string;
+    assigned_to?: string;
+    notes?: string;
+  },
 ) {
-  const scheduled = new Date(
-    Date.now() + (rec.suggested_days ?? 14) * 24 * 60 * 60 * 1000,
-  ).toISOString();
+  const scheduled =
+    rec.scheduled_date ??
+    new Date(
+      Date.now() + (rec.suggested_days ?? 14) * 24 * 60 * 60 * 1000,
+    ).toISOString();
 
   return createMaintenanceTicket({
     station_id: stationId,
@@ -111,5 +155,7 @@ function scheduleFromRecommendation(
     priority: rec.priority,
     type: "preventive",
     scheduled_date: scheduled,
+    assigned_to: rec.assigned_to,
+    notes: rec.notes,
   });
 }

@@ -4,12 +4,12 @@ import { useMemo } from "react";
 import { useLocale } from "@/components/i18n/LocaleProvider";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { DaytimePowerChart } from "@/components/telemetry/DaytimePowerChart";
-import type { StationLiveReading } from "@/hooks/useStationSolarSimulation";
+import type { StationLiveReading } from "@/hooks/useLiveStation";
 import {
   buildTodayPowerProfile,
   patchProfileWithLiveReading,
 } from "@/lib/solar/daytime";
-import { formatMw, formatPercent, cn } from "@/lib/utils";
+import { formatKw, formatPercent, cn } from "@/lib/utils";
 import type { Station, StationSolarConfig } from "@/types";
 import { Moon, Radio, Sun } from "lucide-react";
 import type { ConnectionStatus } from "@/hooks/useTelemetry";
@@ -52,7 +52,7 @@ export function LiveStationMetrics({
   solarConfig,
   cloudFactor: weatherCloudFactor = 1,
   live,
-  wsStatus = "disconnected",
+  wsStatus = "connecting",
 }: {
   station: Station;
   hourlyProfile: Array<{ hour: number; power_kw: number; irradiance: number }>;
@@ -130,10 +130,7 @@ export function LiveStationMetrics({
 
       <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-6">
         <div className="flex flex-wrap items-center gap-3">
-          <StatusBadge
-            status={live.status}
-            label={statusLabel(live.status)}
-          />
+          <StatusBadge status={live.status} label={statusLabel(live.status)} />
           {!live.isDaytime && (
             <span className="text-xs text-slate-500">
               {messages.metrics.nightNote}
@@ -143,19 +140,23 @@ export function LiveStationMetrics({
 
         <div className="mt-6 grid grid-cols-2 gap-6 sm:grid-cols-4">
           <div>
-            <p className="text-xs text-slate-500">{messages.metrics.currentOutput}</p>
+            <p className="text-xs text-slate-500">
+              {messages.metrics.currentOutput}
+            </p>
             <p className="mt-1 text-xl font-semibold text-white transition-all duration-700 ease-out">
-              {formatMw(live.powerKw)}
+              {formatKw(live.powerKw)}
             </p>
           </div>
           <div>
             <p className="text-xs text-slate-500">{messages.metrics.capacity}</p>
             <p className="mt-1 text-xl font-semibold text-white">
-              {formatMw(initialStation.capacity_kw)}
+              {formatKw(initialStation.capacity_kw)}
             </p>
           </div>
           <div>
-            <p className="text-xs text-slate-500">{messages.metrics.efficiency}</p>
+            <p className="text-xs text-slate-500">
+              {messages.metrics.efficiency}
+            </p>
             <p className="mt-1 text-xl font-semibold text-white transition-all duration-700 ease-out">
               {formatPercent(live.efficiency)}
             </p>

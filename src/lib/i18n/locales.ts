@@ -1,6 +1,7 @@
 import type { LocaleMeta } from "./types";
 
-export const DEFAULT_LOCALE = "en" as const;
+/** Keep aligned with `@/lib/i18n/messages` — product default is French. */
+export const DEFAULT_LOCALE = "fr" as const;
 
 export const EN_LOCALE: LocaleMeta = {
   code: "en",

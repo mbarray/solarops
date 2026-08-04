@@ -6,11 +6,12 @@ export const dynamic = "force-dynamic";
 
 export default async function TelemetryPage() {
   await requirePermission("telemetry");
+
   return (
     <AppShell
       activePath="/telemetry"
-      title="Live Telemetry"
-      description="MQTT ingestion and WebSocket stream from inverters"
+      titleKey="pages.telemetryTitle"
+      descriptionKey="pages.telemetryDescription"
     >
       <TelemetryFeed />
     </AppShell>

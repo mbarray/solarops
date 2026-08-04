@@ -3,7 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocale } from "@/components/i18n/LocaleProvider";
 import { useRefreshInterval } from "@/components/i18n/RefreshIntervalProvider";
-import { formatChartAxisMw, formatMw } from "@/lib/utils";
+import {
+  formatChartAxisMw,
+  formatKw,
+  powerUnitForScale,
+} from "@/lib/utils";
 import type { HourlyPowerPoint } from "@/lib/solar/daytime";
 import {
   buildRealisticPowerCurve,
@@ -13,19 +17,35 @@ import {
   curveToAreaPath,
   curveToPath,
   formatSolarHour,
+  getCachedDayCurve,
   powerAxisTicks,
   powerToChartY,
   productionWindow,
 } from "@/lib/solar/realistic-curve";
-import { moroccoLocalHour } from "@/lib/solar/morocco-time";
+import { moroccoCalendarDay, moroccoLocalHour } from "@/lib/solar/morocco-time";
 
 const W = 1000;
 const H = 360;
-const PAD = { top: 24, right: 20, bottom: 16, left: 0 };
+const PAD = { top: 28, right: 20, bottom: 16, left: 0 };
 const PLOT_H = H - PAD.top - PAD.bottom;
+/** Keep SVG and Y-axis column on the same CSS height. */
+const CHART_CSS_H = "24rem"; // h-96
 
 function normalizeChartHour(hour: number): number {
   return ((hour % 24) + 24) % 24;
+}
+
+function profileFingerprint(profile: HourlyPowerPoint[]): string {
+  if (profile.length === 0) return "0";
+  const mid = profile[Math.floor(profile.length / 2)];
+  const last = profile[profile.length - 1];
+  return [
+    profile.length,
+    profile[0]?.powerKw ?? 0,
+    mid?.powerKw ?? 0,
+    last?.powerKw ?? 0,
+    profile[0]?.expectedKw ?? 0,
+  ].join(":");
 }
 
 export function DaytimePowerChart({
@@ -45,7 +65,9 @@ export function DaytimePowerChart({
 }) {
   const { messages, t } = useLocale();
   const { intervalMs } = useRefreshInterval();
-  const [nowHour, setNowHour] = useState(() => normalizeChartHour(moroccoLocalHour()));
+  const [nowHour, setNowHour] = useState(() =>
+    normalizeChartHour(moroccoLocalHour()),
+  );
 
   useEffect(() => {
     const tick = () => setNowHour(normalizeChartHour(moroccoLocalHour()));
@@ -54,31 +76,53 @@ export function DaytimePowerChart({
     return () => window.clearInterval(id);
   }, [intervalMs]);
 
+  const dayKey = moroccoCalendarDay();
   const seed = useMemo(() => {
-    const day = new Date().toDateString();
     let h = 0;
-    for (let i = 0; i < day.length; i++) h = (h * 31 + day.charCodeAt(i)) | 0;
+    for (let i = 0; i < dayKey.length; i++) {
+      h = (h * 31 + dayKey.charCodeAt(i)) | 0;
+    }
     return (stationId * 9973 + h) | 0;
-  }, [stationId]);
+  }, [stationId, dayKey]);
 
-  const curve = useMemo(
+  const profileKey = profileFingerprint(profile);
+
+  // Full-day curve is cached — locale switch / refresh must not reshape it.
+  const fullDayCurve = useMemo(
     () =>
-      buildRealisticPowerCurve(
-        profile,
-        seed,
-        lat,
-        lng,
-        CHART_STEP_MINUTES,
-        nowHour,
-        liveNowKw,
+      getCachedDayCurve(
+        `${stationId}|${dayKey}|${seed}|${capacityKw}|${profileKey}`,
+        () =>
+          buildRealisticPowerCurve(
+            profile,
+            seed,
+            lat,
+            lng,
+            CHART_STEP_MINUTES,
+            24,
+            undefined,
+            capacityKw,
+          ),
       ),
-    [profile, seed, lat, lng, nowHour, liveNowKw],
+    [stationId, dayKey, seed, capacityKw, profileKey, profile, lat, lng],
   );
 
   const maxPower = useMemo(
-    () => curveMaxPower(curve, capacityKw),
-    [curve, capacityKw],
+    () => curveMaxPower(fullDayCurve, capacityKw),
+    [fullDayCurve, capacityKw],
   );
+
+  // Display curve trimmed to "now"; stats (peak/median) use the full day.
+  const curve = useMemo(() => {
+    const trimmed = fullDayCurve
+      .filter((p) => p.hour <= nowHour + 1e-6)
+      .map((p) => ({ ...p }));
+    if (liveNowKw != null && trimmed.length > 0) {
+      const tip = trimmed[trimmed.length - 1]!;
+      tip.powerKw = Math.max(0, Math.min(liveNowKw, capacityKw));
+    }
+    return trimmed;
+  }, [fullDayCurve, nowHour, liveNowKw, capacityKw]);
 
   const fillId = `powerFill-${stationId}`;
 
@@ -98,21 +142,30 @@ export function DaytimePowerChart({
 
   const { start: startHour, end: endHour } = productionWindow(
     profile,
-    curve,
+    fullDayCurve,
     nowHour,
   );
 
-  const peakPoint = curve.reduce(
-    (best, p) => (p.powerKw > best.powerKw ? p : best),
-    curve[0] ?? { hour: 0, powerKw: 0 },
+  const peakPoint = useMemo(() => {
+    return fullDayCurve.reduce(
+      (best, p) => (p.powerKw > best.powerKw ? p : best),
+      fullDayCurve[0] ?? { hour: 0, powerKw: 0, isFuture: false, isDaytime: false },
+    );
+  }, [fullDayCurve]);
+
+  const medianPower = useMemo(
+    () => curveMedianPower(fullDayCurve),
+    [fullDayCurve],
   );
 
-  const medianPower = useMemo(() => curveMedianPower(curve), [curve]);
-
   const medianY = powerToChartY(medianPower, maxPower, H, PAD);
+  const medianLabelY = Math.min(
+    Math.max(PAD.top + 12, medianY - 6),
+    PAD.top + PLOT_H - 4,
+  );
   const curveEndX =
     curve.length > 0
-      ? PAD.left + (curve[curve.length - 1].hour / 24) * plotW
+      ? PAD.left + (curve[curve.length - 1]!.hour / 24) * plotW
       : PAD.left;
 
   const solarEndX = (endHour / 24) * W;
@@ -125,8 +178,8 @@ export function DaytimePowerChart({
           <h2 className="font-medium text-white">{messages.chart.title}</h2>
           <p className="mt-1 text-xs text-slate-500">
             {t("chart", "subtitle", {
-              peak: formatMw(peakPoint.powerKw),
-              median: formatMw(medianPower),
+              peak: formatKw(peakPoint.powerKw),
+              median: formatKw(medianPower),
             })}
           </p>
         </div>
@@ -138,20 +191,32 @@ export function DaytimePowerChart({
         </span>
       </div>
 
-      <div className="mt-4 flex gap-3">
+      <div className="mt-4 flex gap-2">
+        {/* Y labels share the SVG height and use the same viewBox math */}
         <div
-          className="flex shrink-0 flex-col justify-between text-end text-[10px] tabular-nums text-slate-500"
-          style={{ height: PLOT_H, paddingTop: PAD.top, paddingBottom: PAD.bottom }}
+          className="relative w-10 shrink-0 text-end text-[10px] tabular-nums text-slate-500"
+          style={{ height: CHART_CSS_H }}
         >
-          {yTicks.map((tick) => (
-            <span key={tick}>{formatChartAxisMw(tick)}</span>
-          ))}
+          {yTicks.map((tick) => {
+            const y = powerToChartY(tick, maxPower, H, PAD);
+            const topPct = (y / H) * 100;
+            return (
+              <span
+                key={`yt-${tick}`}
+                className="absolute right-0 -translate-y-1/2"
+                style={{ top: `${topPct}%` }}
+              >
+                {formatChartAxisMw(tick)}
+              </span>
+            );
+          })}
         </div>
 
         <div className="min-w-0 flex-1" dir="ltr">
           <svg
             viewBox={`0 0 ${W} ${H}`}
-            className="h-96 w-full"
+            className="w-full"
+            style={{ height: CHART_CSS_H }}
             preserveAspectRatio="none"
             role="img"
             aria-label={messages.chart.ariaLabel}
@@ -164,18 +229,18 @@ export function DaytimePowerChart({
               </linearGradient>
             </defs>
 
-            {yTicks.map((tick, i) => {
-              const y = PAD.top + (i / (yTicks.length - 1)) * PLOT_H;
+            {yTicks.map((tick) => {
+              const y = powerToChartY(tick, maxPower, H, PAD);
               return (
                 <line
-                  key={tick}
+                  key={`grid-${tick}`}
                   x1={PAD.left}
                   y1={y}
                   x2={W - PAD.right}
                   y2={y}
                   stroke="#475569"
                   strokeWidth="1"
-                  strokeDasharray={i === yTicks.length - 1 ? "0" : "3 5"}
+                  strokeDasharray={tick === 0 ? "0" : "3 5"}
                   opacity="0.6"
                 />
               );
@@ -231,21 +296,21 @@ export function DaytimePowerChart({
                 <line
                   x1={PAD.left}
                   y1={medianY}
-                  x2={curveEndX}
+                  x2={Math.max(curveEndX, PAD.left + 80)}
                   y2={medianY}
                   stroke="#38bdf8"
                   strokeWidth="1.5"
                   strokeDasharray="8 5"
-                  opacity="0.9"
+                  opacity="0.95"
                 />
                 <text
-                  x={PAD.left + 6}
-                  y={medianY - 5}
+                  x={PAD.left + 8}
+                  y={medianLabelY}
                   fill="#7dd3fc"
-                  fontSize="10"
-                  fontFamily="system-ui, sans-serif"
+                  fontSize="11"
+                  fontFamily="ui-sans-serif, system-ui, sans-serif"
                 >
-                  {messages.chart.legendMedian} · {formatMw(medianPower)}
+                  {messages.chart.legendMedian} · {formatKw(medianPower)}
                 </text>
               </>
             )}
@@ -283,7 +348,7 @@ export function DaytimePowerChart({
             ))}
           </div>
           <p className="mt-0.5 text-center text-[10px] text-slate-600">
-            {messages.chart.timeAxis} · MW
+            {messages.chart.timeAxis} · {powerUnitForScale(maxPower)}
           </p>
         </div>
       </div>
