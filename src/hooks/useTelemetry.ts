@@ -1,17 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRefreshInterval } from "@/components/i18n/RefreshIntervalProvider";
 import type { TelemetryEvent } from "@/types";
-
-const WS_URL =
-  process.env.NEXT_PUBLIC_TELEMETRY_WS_URL ?? "ws://localhost:3001";
 
 export type ConnectionStatus = "connecting" | "connected" | "disconnected";
 
+/**
+ * Live telemetry via authenticated polling of /api/telemetry/live.
+ * Poll interval follows the shared refresh-period control.
+ */
 export function useTelemetry(options?: {
   stationId?: number;
   onEvent?: (event: TelemetryEvent) => void;
 }) {
+  const { intervalMs } = useRefreshInterval();
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [lastEvent, setLastEvent] = useState<TelemetryEvent | null>(null);
   const onEventRef = useRef(options?.onEvent);
@@ -20,48 +23,53 @@ export function useTelemetry(options?: {
   stationIdRef.current = options?.stationId;
 
   useEffect(() => {
-    let ws: WebSocket | null = null;
-    let retryTimer: ReturnType<typeof setTimeout>;
-    let closed = false;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    function connect() {
-      setStatus("connecting");
-      ws = new WebSocket(WS_URL);
+    async function poll() {
+      try {
+        const params = new URLSearchParams();
+        if (stationIdRef.current) {
+          params.set("station_id", String(stationIdRef.current));
+        }
+        const qs = params.toString();
+        const res = await fetch(`/api/telemetry/live${qs ? `?${qs}` : ""}`, {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
 
-      ws.onopen = () => setStatus("connected");
-      ws.onclose = () => {
-        setStatus("disconnected");
-        if (!closed) retryTimer = setTimeout(connect, 3000);
-      };
-      ws.onerror = () => ws?.close();
+        if (cancelled) return;
 
-      ws.onmessage = (message) => {
-        try {
-          const data = JSON.parse(message.data as string);
-          if (data.type !== "telemetry") return;
-          const event = data as TelemetryEvent;
-          if (
-            stationIdRef.current &&
-            event.station_id !== stationIdRef.current
-          ) {
-            return;
-          }
+        if (!res.ok) {
+          setStatus("disconnected");
+          timer = setTimeout(poll, intervalMs);
+          return;
+        }
+
+        const data = (await res.json()) as { events?: TelemetryEvent[] };
+        setStatus("connected");
+        const events = data.events ?? [];
+        for (const event of events) {
           setLastEvent(event);
           onEventRef.current?.(event);
-        } catch {
-          // ignore malformed messages
         }
-      };
+      } catch {
+        if (!cancelled) setStatus("disconnected");
+      }
+
+      if (!cancelled) {
+        timer = setTimeout(poll, intervalMs);
+      }
     }
 
-    connect();
+    setStatus("connecting");
+    void poll();
 
     return () => {
-      closed = true;
-      clearTimeout(retryTimer);
-      ws?.close();
+      cancelled = true;
+      if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [intervalMs]);
 
   return { status, lastEvent };
 }

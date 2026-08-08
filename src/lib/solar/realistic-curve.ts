@@ -158,12 +158,15 @@ export function buildRealisticPowerCurve(
   stepMinutes = CHART_STEP_MINUTES,
   nowHour = 24,
   liveNowKw?: number,
+  capacityKw?: number,
 ): CurvePoint[] {
   const rand = mulberry32(seed);
   const cappedNow = Math.min(Math.max(nowHour, 0), 24);
   const steps = Math.floor((24 * 60) / stepMinutes);
   const points: CurvePoint[] = [];
   const clouds = generateCloudField(rand);
+  const cap =
+    capacityKw != null && capacityKw > 0 ? capacityKw : Number.POSITIVE_INFINITY;
 
   const state = { drift: 1, driftTarget: 1, step: 0 };
 
@@ -171,50 +174,62 @@ export function buildRealisticPowerCurve(
     const hour = (i * stepMinutes) / 60;
     if (hour > cappedNow) break;
 
-    points.push(
-      sampleCurvePoint(
-        profile,
-        hour,
-        cappedNow,
-        clouds,
-        state,
-        rand,
-        stepMinutes,
-      ),
+    const point = sampleCurvePoint(
+      profile,
+      hour,
+      cappedNow,
+      clouds,
+      state,
+      rand,
+      stepMinutes,
     );
+    point.powerKw = Math.min(point.powerKw, cap);
+    points.push(point);
     state.step += 1;
   }
 
   if (points.length > 0) {
     const last = points[points.length - 1];
     if (last.hour < cappedNow - 1 / 120) {
-      points.push(
-        sampleCurvePoint(
-          profile,
-          cappedNow,
-          cappedNow,
-          clouds,
-          state,
-          rand,
-          stepMinutes,
-        ),
+      const point = sampleCurvePoint(
+        profile,
+        cappedNow,
+        cappedNow,
+        clouds,
+        state,
+        rand,
+        stepMinutes,
       );
+      point.powerKw = Math.min(point.powerKw, cap);
+      points.push(point);
     }
   }
 
   if (liveNowKw != null && points.length > 0) {
-    points[points.length - 1].powerKw = liveNowKw;
+    points[points.length - 1].powerKw = Math.max(
+      0,
+      Math.min(liveNowKw, cap),
+    );
   }
 
   return points;
 }
 
+/** Y-axis max: plant capacity with modest headroom (no fixed 100 kW floor). */
 export function curveMaxPower(
   points: CurvePoint[],
   capacityKw: number,
 ): number {
-  const peak = Math.max(...points.map((p) => p.powerKw), 0);
-  return Math.max(peak * 1.05, capacityKw * 0.12, 100);
+  const capacity = Math.max(1, capacityKw);
+  const peak = Math.max(
+    ...points.map((p) => Math.min(p.powerKw, capacity)),
+    0,
+  );
+  const target = Math.max(capacity, peak) * 1.1;
+  if (target <= 60) return Math.ceil(target / 10) * 10;
+  if (target <= 150) return Math.ceil(target / 25) * 25;
+  if (target <= 400) return Math.ceil(target / 50) * 50;
+  return Math.ceil(target / 100) * 100;
 }
 
 /** Median power (kW) over producing samples in today's curve so far */
@@ -242,7 +257,27 @@ export function powerToChartY(
   padding = { top: 12, right: 8, bottom: 4, left: 0 },
 ): number {
   const plotH = height - padding.top - padding.bottom;
-  return padding.top + plotH - (powerKw / maxPower) * plotH;
+  const max = Math.max(1, maxPower);
+  const power = Math.min(Math.max(0, powerKw), max);
+  return padding.top + plotH - (power / max) * plotH;
+}
+
+/** In-memory day curve cache — keeps FR/EN locale switches from reshaping the graph. */
+const DAY_CURVE_CACHE = new Map<string, CurvePoint[]>();
+
+export function getCachedDayCurve(
+  cacheKey: string,
+  build: () => CurvePoint[],
+): CurvePoint[] {
+  const hit = DAY_CURVE_CACHE.get(cacheKey);
+  if (hit) return hit;
+  const curve = build();
+  DAY_CURVE_CACHE.set(cacheKey, curve);
+  if (DAY_CURVE_CACHE.size > 48) {
+    const oldest = DAY_CURVE_CACHE.keys().next().value;
+    if (oldest != null) DAY_CURVE_CACHE.delete(oldest);
+  }
+  return curve;
 }
 
 export function curveToPath(
@@ -289,10 +324,13 @@ export function curveToAreaPath(
 }
 
 export function powerAxisTicks(maxPower: number, count = 6): number[] {
-  const step = maxPower / count;
-  return Array.from({ length: count + 1 }, (_, i) =>
-    Math.round((maxPower - i * step) / 10) * 10,
-  );
+  const max = Math.max(1, maxPower);
+  return Array.from({ length: count + 1 }, (_, i) => {
+    if (i === 0) return max;
+    if (i === count) return 0;
+    const raw = max - (i * max) / count;
+    return Math.round(raw / 5) * 5;
+  });
 }
 
 export function productionWindow(

@@ -1,11 +1,14 @@
 import type { StationStatus, TelemetryEvent, TelemetryPayload } from "@/types";
 import { getDb } from "@/lib/db/index";
-import { getDashboardStats, getStationById } from "@/lib/db/queries";
+import { patchStationLiveMetrics } from "@/lib/db/directory-store";
+import { getStationById } from "@/lib/db/queries";
 import {
   deriveOperationalStatus,
   isNighttime,
   normalizeLiveMetrics,
+  sumFleetOutput,
 } from "@/lib/solar/live-metrics";
+import type { Station } from "@/types";
 
 function toPlain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -25,19 +28,30 @@ export function ingestTelemetry(payload: TelemetryPayload): TelemetryEvent | nul
     power = 0;
   }
 
+  const baseStatus: StationStatus = payload.status ?? station.status;
+
   const normalized = normalizeLiveMetrics({
     powerKw: power,
     irradiance: rawIrradiance,
     capacityKw: station.capacity_kw,
-    status: station.status,
+    status: baseStatus,
   });
 
-  const status = deriveOperationalStatus(
-    normalized.powerKw,
-    station.capacity_kw,
-    station.status,
-    normalized.irradiance,
-  );
+  const status =
+    payload.status ??
+    deriveOperationalStatus(
+      normalized.powerKw,
+      station.capacity_kw,
+      baseStatus,
+      normalized.irradiance,
+    );
+
+  // Night: keep ops status (online/degraded/etc.) even if output is 0.
+  const finalStatus =
+    isNighttime(undefined, normalized.irradiance) &&
+    (status === "online" || status === "degraded")
+      ? status
+      : status;
 
   db.prepare(
     `UPDATE stations
@@ -46,9 +60,15 @@ export function ingestTelemetry(payload: TelemetryPayload): TelemetryEvent | nul
   ).run(
     normalized.powerKw,
     normalized.efficiency,
-    status,
+    finalStatus,
     payload.station_id,
   );
+
+  patchStationLiveMetrics(payload.station_id, {
+    status: finalStatus,
+    current_output_kw: normalized.powerKw,
+    efficiency: normalized.efficiency,
+  });
 
   db.prepare(
     `INSERT INTO readings (station_id, timestamp, power_output_kw, irradiance, temperature)
@@ -61,7 +81,7 @@ export function ingestTelemetry(payload: TelemetryPayload): TelemetryEvent | nul
     temperature,
   );
 
-  const stats = getDashboardStats();
+  const stations = db.prepare("SELECT * FROM stations").all() as Station[];
 
   return toPlain({
     type: "telemetry",
@@ -72,10 +92,10 @@ export function ingestTelemetry(payload: TelemetryPayload): TelemetryEvent | nul
     temperature,
     efficiency: normalized.efficiency,
     capacity_kw: station.capacity_kw,
-    status,
+    status: finalStatus,
     inverter_id: payload.inverter_id ?? null,
     timestamp,
-    fleet_output_kw: stats.currentOutputKw,
+    fleet_output_kw: sumFleetOutput(stations),
   });
 }
 
