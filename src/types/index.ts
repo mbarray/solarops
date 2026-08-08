@@ -1,3 +1,5 @@
+import type { PlantHardware } from "@/types/plant-hardware";
+
 export type StationStatus = "online" | "degraded" | "offline" | "maintenance";
 export type AlertSeverity = "critical" | "warning" | "info";
 export type AlertStatus = "open" | "acknowledged" | "resolved";
@@ -29,6 +31,22 @@ export interface UserPublic {
   created_at: string;
 }
 
+/** Electrical topology for a PV plant (durable with the station directory). */
+export interface StationEquipment {
+  /** Module peak power (W). */
+  panel_wp: number;
+  /** Modules in series per string. */
+  panels_per_string: number;
+  /** DC strings in the plant. */
+  string_count: number;
+  /** Number of inverters. */
+  inverter_count: number;
+  /** MPPT trackers per inverter. */
+  mppt_per_inverter: number;
+  /** Rated AC power per inverter (kW). */
+  inverter_rated_kw: number;
+}
+
 export interface Station {
   id: number;
   name: string;
@@ -43,6 +61,10 @@ export interface Station {
   latitude: number | null;
   longitude: number | null;
   created_at: string;
+  /** Panels / strings / inverters / MPPT layout counts. */
+  equipment?: StationEquipment | null;
+  /** Full Plant→Inverter→MPPT→String digital twin. */
+  hardware?: PlantHardware | null;
 }
 
 export interface Reading {
@@ -65,6 +87,8 @@ export interface Alert {
   status: AlertStatus;
   created_at: string;
   resolved_at: string | null;
+  /** Linked corrective maintenance ticket (set when work is assigned). */
+  ticket_id?: number | null;
 }
 
 export interface MaintenanceTicket {
@@ -78,6 +102,8 @@ export interface MaintenanceTicket {
   type: TicketType;
   assigned_to: string | null;
   scheduled_date: string | null;
+  /** When the ticket was assigned to a technician (ISO). */
+  assigned_at?: string | null;
   completed_at: string | null;
   created_at: string;
 }
@@ -115,6 +141,8 @@ export interface TelemetryPayload {
   temperature?: number;
   inverter_id?: string;
   timestamp?: string;
+  /** When set by the live ops engine, used instead of sticky SQLite status. */
+  status?: StationStatus;
 }
 
 export interface TelemetryEvent {
