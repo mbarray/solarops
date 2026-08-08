@@ -10,7 +10,7 @@ import {
   Wind,
 } from "lucide-react";
 import { useLocale } from "@/components/i18n/LocaleProvider";
-import type { StationLiveReading } from "@/hooks/useStationSolarSimulation";
+import type { StationLiveReading } from "@/hooks/useLiveStation";
 import type { StationSolarConfig, WeatherObservation } from "@/types";
 import { cn } from "@/lib/utils";
 

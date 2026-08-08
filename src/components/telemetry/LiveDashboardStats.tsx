@@ -4,19 +4,26 @@ import { useCallback, useMemo } from "react";
 import { RefreshIntervalControl } from "@/components/ui/RefreshIntervalControl";
 import { StatCard } from "@/components/ui/StatCard";
 import { StationCard } from "@/components/stations/StationCard";
+import { useLocale } from "@/components/i18n/LocaleProvider";
 import { useTelemetry, type ConnectionStatus } from "@/hooks/useTelemetry";
-import { useFleetSolarSimulation } from "@/hooks/useFleetSolarSimulation";
+import { useLiveFleet } from "@/hooks/useLiveFleet";
 import {
   countActiveStations,
   isActiveStation,
   sumFleetOutput,
 } from "@/lib/solar/live-metrics";
-import { formatKw } from "@/lib/utils";
+import { formatKw, cn } from "@/lib/utils";
+import { interpolate } from "@/lib/i18n/format";
 import type { DashboardStats, Station, TelemetryEvent } from "@/types";
 import { Sun, Zap, Radio } from "lucide-react";
-import { cn } from "@/lib/utils";
 
-function ConnectionIndicator({ status }: { status: ConnectionStatus }) {
+function ConnectionIndicator({
+  status,
+  labels,
+}: {
+  status: ConnectionStatus;
+  labels: { live: string; connecting: string; offline: string };
+}) {
   return (
     <span
       className={cn(
@@ -31,10 +38,10 @@ function ConnectionIndicator({ status }: { status: ConnectionStatus }) {
     >
       <Radio className="h-3 w-3" />
       {status === "connected"
-        ? "Live telemetry"
+        ? labels.live
         : status === "connecting"
-          ? "Connecting…"
-          : "Simulated (solar model)"}
+          ? labels.connecting
+          : labels.offline}
     </span>
   );
 }
@@ -46,7 +53,9 @@ export function LiveDashboardStats({
   initialStats: DashboardStats;
   initialStations: Station[];
 }) {
-  const { stations, applyTelemetry } = useFleetSolarSimulation(initialStations);
+  const { messages } = useLocale();
+  const d = messages.dashboard;
+  const { stations, applyTelemetry } = useLiveFleet(initialStations);
 
   const stats = useMemo(
     () => ({
@@ -92,12 +101,19 @@ export function LiveDashboardStats({
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <ConnectionIndicator status={status} />
+        <ConnectionIndicator
+          status={status}
+          labels={{
+            live: d.liveTelemetry,
+            connecting: d.connecting,
+            offline: d.streamOffline,
+          }}
+        />
         <div className="flex flex-wrap items-center gap-2">
           <RefreshIntervalControl />
           {lastEvent && (
             <p className="text-xs text-slate-500">
-              Last update: {lastEvent.station_name} ·{" "}
+              {d.lastUpdate}: {lastEvent.station_name} ·{" "}
               {formatKw(lastEvent.power_output_kw)}
             </p>
           )}
@@ -106,16 +122,19 @@ export function LiveDashboardStats({
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          label="Active Stations"
+          label={d.activeStations}
           value={`${stats.onlineStations}/${stats.totalStations}`}
-          subtext="Producing now"
+          subtext={d.producingNow}
           icon={Sun}
           accent="emerald"
         />
         <StatCard
-          label="Current Output"
+          label={d.currentOutput}
           value={formatKw(stats.currentOutputKw)}
-          subtext={`${utilization.toFixed(0)}% of ${formatKw(stats.totalCapacityKw)} capacity`}
+          subtext={interpolate(d.capacityShare, {
+            pct: utilization.toFixed(0),
+            capacity: formatKw(stats.totalCapacityKw),
+          })}
           icon={Zap}
           accent="amber"
         />
@@ -124,7 +143,7 @@ export function LiveDashboardStats({
       <div className="mt-8">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-medium text-white">
-            Running Stations
+            {d.runningStations}
             <span className="ms-2 text-sm font-normal text-slate-500">
               ({runningStations.length})
             </span>
@@ -132,7 +151,7 @@ export function LiveDashboardStats({
         </div>
         {runningStations.length === 0 ? (
           <p className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-500">
-            No stations producing — night or all offline.
+            {d.noProducing}
           </p>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

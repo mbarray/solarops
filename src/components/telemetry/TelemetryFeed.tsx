@@ -1,27 +1,40 @@
 "use client";
 
 import { useTelemetry } from "@/hooks/useTelemetry";
-import { formatKw } from "@/lib/utils";
+import { useLocale } from "@/components/i18n/LocaleProvider";
+import { RefreshIntervalControl } from "@/components/ui/RefreshIntervalControl";
+import { formatKw, cn } from "@/lib/utils";
 import type { TelemetryEvent } from "@/types";
 import { useState } from "react";
-import { Activity, Radio, Server, Wifi } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Activity, CloudSun, Radio, Wifi } from "lucide-react";
 
 export function TelemetryFeed() {
+  const { messages } = useLocale();
+  const t = messages.telemetry;
   const [events, setEvents] = useState<TelemetryEvent[]>([]);
   const { status, lastEvent } = useTelemetry({
     onEvent: (event) => {
-      setEvents((prev) => [event, ...prev].slice(0, 50));
+      setEvents((prev) => [event, ...prev].slice(0, 80));
     },
   });
 
   return (
     <div className="space-y-6">
+      <div className="flex justify-end">
+        <RefreshIntervalControl />
+      </div>
+
       <div className="grid gap-4 sm:grid-cols-3">
         <StatusCard
           icon={Wifi}
-          label="WebSocket"
-          value={status}
+          label={t.stream}
+          value={
+            status === "connected"
+              ? messages.dashboard.liveTelemetry
+              : status === "connecting"
+                ? messages.dashboard.connecting
+                : messages.dashboard.streamOffline
+          }
           accent={
             status === "connected"
               ? "emerald"
@@ -31,14 +44,14 @@ export function TelemetryFeed() {
           }
         />
         <StatusCard
-          icon={Server}
-          label="Hub Port"
-          value="3001"
+          icon={CloudSun}
+          label={t.source}
+          value={t.sourceValue}
           accent="blue"
         />
         <StatusCard
           icon={Activity}
-          label="Events Received"
+          label={t.eventsReceived}
           value={String(events.length)}
           accent="amber"
         />
@@ -47,14 +60,15 @@ export function TelemetryFeed() {
       {lastEvent && (
         <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
           <p className="text-xs font-medium uppercase tracking-wide text-emerald-400">
-            Latest reading
+            {t.latestReading}
           </p>
           <p className="mt-2 text-lg font-semibold text-white">
             {lastEvent.station_name} — {formatKw(lastEvent.power_output_kw)}
           </p>
           <p className="mt-1 text-sm text-slate-400">
-            {lastEvent.irradiance.toFixed(0)} W/m² · {lastEvent.temperature.toFixed(1)}°C ·{" "}
-            {lastEvent.efficiency.toFixed(1)}% efficiency
+            {lastEvent.irradiance.toFixed(0)} W/m² ·{" "}
+            {lastEvent.temperature.toFixed(1)}°C ·{" "}
+            {lastEvent.efficiency.toFixed(1)}%
           </p>
         </div>
       )}
@@ -63,17 +77,18 @@ export function TelemetryFeed() {
         <div className="border-b border-slate-800 px-4 py-3">
           <h2 className="flex items-center gap-2 font-medium text-white">
             <Radio className="h-4 w-4 text-amber-400" />
-            Event Stream
+            {t.eventStream}
           </h2>
         </div>
         <div className="max-h-96 overflow-y-auto divide-y divide-slate-800">
           {events.length === 0 ? (
-            <p className="p-6 text-sm text-slate-500">
-              Waiting for telemetry… Start the hub and simulator to see live data.
-            </p>
+            <p className="p-6 text-sm text-slate-500">{t.connectingFeed}</p>
           ) : (
             events.map((event, i) => (
-              <div key={`${event.timestamp}-${event.station_id}-${i}`} className="px-4 py-3">
+              <div
+                key={`${event.timestamp}-${event.station_id}-${i}`}
+                className="px-4 py-3"
+              >
                 <div className="flex items-center justify-between gap-4">
                   <p className="text-sm font-medium text-white">
                     {event.station_name}
@@ -83,7 +98,7 @@ export function TelemetryFeed() {
                   </p>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
-                  {new Date(event.timestamp).toLocaleTimeString()} · fleet{" "}
+                  {new Date(event.timestamp).toLocaleTimeString()} ·{" "}
                   {formatKw(event.fleet_output_kw)}
                   {event.inverter_id ? ` · ${event.inverter_id}` : ""}
                 </p>
@@ -93,18 +108,9 @@ export function TelemetryFeed() {
         </div>
       </div>
 
-      <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-        <h3 className="font-medium text-white">Quick Start</h3>
-        <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-950 p-4 text-xs text-slate-300">
-{`# Terminal 1 — Next.js app
-npm run dev
-
-# Terminal 2 — MQTT + WebSocket hub
-npm run telemetry:hub
-
-# Terminal 3 — Simulated inverters
-npm run telemetry:simulate`}
-        </pre>
+      <div className="rounded-xl border border-emerald-500/15 bg-emerald-500/5 p-5">
+        <h3 className="font-medium text-white">{t.pipelineTitle}</h3>
+        <p className="mt-2 text-sm text-slate-400">{t.pipelineBody}</p>
       </div>
     </div>
   );
@@ -141,7 +147,7 @@ function StatusCard({
         </div>
         <div>
           <p className="text-xs text-slate-500">{label}</p>
-          <p className="text-sm font-semibold capitalize text-white">{value}</p>
+          <p className="text-sm font-semibold text-white">{value}</p>
         </div>
       </div>
     </div>

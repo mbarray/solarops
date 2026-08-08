@@ -4,14 +4,15 @@ import { getAllStations } from "@/lib/db/queries";
 
 export const dynamic = "force-dynamic";
 
-export default function StationsPage() {
+export default async function StationsPage() {
   const stations = getAllStations();
 
   return (
     <AppShell
       activePath="/stations"
-      title="Solar Stations"
-      description={`${stations.length} stations in your fleet`}
+      titleKey="pages.stationsTitle"
+      descriptionKey="pages.stationsDescription"
+      descriptionVars={{ count: stations.length }}
     >
       <LiveStationsGrid initialStations={stations} />
     </AppShell>

@@ -1,5 +1,8 @@
+"use client";
+
 import { cn, formatKw, formatPercent } from "@/lib/utils";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { useLocale } from "@/components/i18n/LocaleProvider";
 import type { Station } from "@/types";
 import Link from "next/link";
 import { MapPin, ChevronRight, Sun } from "lucide-react";
@@ -11,6 +14,7 @@ export function StationCard({
   station: Station & { irradiance?: number };
   live?: boolean;
 }) {
+  const { messages, statusLabel } = useLocale();
   const outputRatio =
     station.capacity_kw > 0
       ? (station.current_output_kw / station.capacity_kw) * 100
@@ -31,12 +35,15 @@ export function StationCard({
             {station.location}
           </p>
         </div>
-        <StatusBadge status={station.status} />
+        <StatusBadge
+          status={station.status}
+          label={statusLabel(station.status)}
+        />
       </div>
 
       <div className="mt-4 grid grid-cols-3 gap-3 text-center">
         <div>
-          <p className="text-xs text-slate-500">Output</p>
+          <p className="text-xs text-slate-500">{messages.metrics.currentOutput}</p>
           <p
             className={cn(
               "mt-0.5 text-sm font-medium text-white tabular-nums",
@@ -47,13 +54,13 @@ export function StationCard({
           </p>
         </div>
         <div>
-          <p className="text-xs text-slate-500">Capacity</p>
+          <p className="text-xs text-slate-500">{messages.metrics.capacity}</p>
           <p className="mt-0.5 text-sm font-medium text-white tabular-nums">
             {formatKw(station.capacity_kw)}
           </p>
         </div>
         <div>
-          <p className="text-xs text-slate-500">Efficiency</p>
+          <p className="text-xs text-slate-500">{messages.metrics.efficiency}</p>
           <p
             className={cn(
               "mt-0.5 text-sm font-medium text-white tabular-nums",
@@ -76,7 +83,7 @@ export function StationCard({
 
       <div className="mt-4">
         <div className="flex justify-between text-xs text-slate-500">
-          <span>Load</span>
+          <span>{messages.metrics.load}</span>
           <span className="tabular-nums transition-all duration-700 ease-out">
             {outputRatio.toFixed(0)}%
           </span>
@@ -97,7 +104,7 @@ export function StationCard({
       </div>
 
       <div className="mt-3 flex items-center justify-end text-xs text-slate-500 group-hover:text-amber-400">
-        View details
+        {messages.station.viewDetails}
         <ChevronRight className="ml-0.5 h-3.5 w-3.5" />
       </div>
     </Link>

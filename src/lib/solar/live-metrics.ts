@@ -74,21 +74,31 @@ export function sumFleetOutput(
   return stations.reduce((sum, s) => sum + s.current_output_kw, 0);
 }
 
+/**
+ * Derive status from live power when the ops engine did not supply one.
+ * Does not permanently lock maintenance/offline — those come from the
+ * dynamic station-ops schedule instead.
+ */
 export function deriveOperationalStatus(
   output: number,
-  _capacity: number,
+  capacity: number,
   previous: StationStatus,
   irradiance: number,
 ): StationStatus {
-  if (previous === "maintenance") return "maintenance";
-  if (previous === "offline") return "offline";
+  if (previous === "maintenance" || previous === "offline") {
+    return previous;
+  }
 
   if (output <= 0) {
     if (isNighttime(irradiance)) {
       return previous === "degraded" ? "degraded" : "online";
     }
-    return previous === "online" ? "degraded" : previous;
+    return "degraded";
   }
 
-  return previous;
+  if (capacity > 0 && output / capacity < 0.55) {
+    return "degraded";
+  }
+
+  return "online";
 }
