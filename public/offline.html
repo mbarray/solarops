@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#020617" />
+    <title>SolarOps — Offline</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        font-family: ui-sans-serif, system-ui, sans-serif;
+        background: #020617;
+        color: #e2e8f0;
+        padding: 1.5rem;
+      }
+      .card {
+        max-width: 26rem;
+        text-align: center;
+        border: 1px solid #1e293b;
+        border-radius: 1rem;
+        background: #0f172a;
+        padding: 1.75rem 1.5rem;
+      }
+      img {
+        width: 56px;
+        height: 56px;
+        margin: 0 auto 1rem;
+        display: block;
+      }
+      h1 {
+        margin: 0 0 0.5rem;
+        font-size: 1.25rem;
+        color: #fff;
+      }
+      p {
+        margin: 0 0 1.25rem;
+        font-size: 0.95rem;
+        line-height: 1.5;
+        color: #94a3b8;
+      }
+      button {
+        appearance: none;
+        border: 1px solid #334155;
+        background: #1e293b;
+        color: #fbbf24;
+        border-radius: 0.75rem;
+        padding: 0.65rem 1rem;
+        font-size: 0.9rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #334155;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <img src="/brand/albarray-mark.svg" alt="Albarray" />
+      <h1 id="title">SolarOps hors ligne</h1>
+      <p id="body">
+        Pas de connexion réseau. Vérifiez votre signal, puis réessayez.
+      </p>
+      <button type="button" id="retry" onclick="location.reload()">
+        Réessayer
+      </button>
+    </div>
+    <script>
+      (function () {
+        var match = document.cookie.match(/(?:^|; )solarops-locale=(en|fr)/);
+        var locale = match ? match[1] : "fr";
+        document.documentElement.lang = locale;
+        if (locale === "en") {
+          document.title = "SolarOps — Offline";
+          document.getElementById("title").textContent = "SolarOps is offline";
+          document.getElementById("body").textContent =
+            "No network connection. Check your signal, then try again.";
+          document.getElementById("retry").textContent = "Retry";
+        } else {
+          document.title = "SolarOps — Hors ligne";
+          document.getElementById("title").textContent = "SolarOps hors ligne";
+          document.getElementById("body").textContent =
+            "Pas de connexion réseau. Vérifiez votre signal, puis réessayez.";
+          document.getElementById("retry").textContent = "Réessayer";
+        }
+      })();
+    </script>
+  </body>
+</html>

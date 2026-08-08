@@ -4,10 +4,10 @@ import type { NextRequest } from "next/server";
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // Always allow /login. Do not bounce cookie-holders back to "/" —
+  // on serverless, a cookie can exist while session verification fails,
+  // which previously caused an infinite / ↔ /login redirect (black screen).
   if (pathname === "/login") {
-    if (request.cookies.get("solarops_session")?.value) {
-      return NextResponse.redirect(new URL("/", request.url));
-    }
     return NextResponse.next();
   }
 
@@ -22,5 +22,8 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"],
+  // Skip auth for API, Next internals, PWA assets, and public static files.
+  matcher: [
+    "/((?!api|_next/static|_next/image|favicon.ico|brand/|icons/|sw\\.js|manifest\\.webmanifest|offline\\.html|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|webmanifest)$).*)",
+  ],
 };

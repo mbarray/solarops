@@ -2,6 +2,9 @@
   "name": "solarops",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "dev": "next dev -H 0.0.0.0",
     "build": "next build",
@@ -12,10 +15,13 @@
     "db:migrate-names": "node --experimental-sqlite scripts/migrate-moroccan-names.mjs",
     "db:migrate-emails": "node --experimental-sqlite scripts/migrate-moroccan-emails.mjs",
     "db:generate-solar": "node --experimental-sqlite scripts/generate-solar-data.mjs",
+    "pwa:icons": "node scripts/generate-pwa-icons.mjs",
+    "pwa:share": "node scripts/generate-share-assets.mjs",
     "telemetry:hub": "node scripts/telemetry-hub.mjs",
     "telemetry:simulate": "node scripts/inverter-simulator.mjs"
   },
   "dependencies": {
+    "@vercel/blob": "^2.6.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "leaflet": "^1.9.4",
@@ -36,6 +42,7 @@
     "@types/ws": "^8.18.1",
     "eslint": "^9",
     "eslint-config-next": "16.2.12",
+    "sharp": "^0.35.3",
     "tailwindcss": "^4",
     "typescript": "^5"
   }
