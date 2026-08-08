@@ -42,3 +42,8 @@ next-env.d.ts
 
 # local sqlite database
 /data/
+
+.vercel
+
+.env.local
+.env*
