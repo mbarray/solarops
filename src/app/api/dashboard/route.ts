@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAllStations, getDashboardStats } from "@/lib/db/queries";
+import { ensureDirectoryLoaded } from "@/lib/db/directory-store";
 import { getUserFromRequest, requireApiRole } from "@/lib/auth/session";
 
 export async function GET(request: Request) {
@@ -9,7 +10,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: denied.error }, { status: denied.status });
   }
 
-  const stats = getDashboardStats();
+  await ensureDirectoryLoaded();
+  const stats = await getDashboardStats();
   const stations = getAllStations();
   return NextResponse.json({ stats, stations });
 }

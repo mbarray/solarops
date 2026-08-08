@@ -13,6 +13,7 @@ export async function POST(request: Request) {
   response.cookies.set(SESSION_COOKIE, "", {
     httpOnly: true,
     sameSite: "lax",
+    secure: process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL),
     path: "/",
     maxAge: 0,
   });

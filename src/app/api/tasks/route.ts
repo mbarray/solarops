@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
-import { getAllTasks, getTaskById, updateTaskStatus } from "@/lib/db/queries";
+import {
+  getAllTasks,
+  getTaskById,
+  updateTaskStatus,
+} from "@/lib/db/queries";
 import { getUserFromRequest, requireApiRole } from "@/lib/auth/session";
+import { getServerLocale } from "@/lib/i18n/server";
+import { revalidateOpsPages } from "@/lib/ops/revalidate-ops";
 
 export async function GET(request: Request) {
   const user = await getUserFromRequest(request);
@@ -9,9 +15,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: denied.error }, { status: denied.status });
   }
 
+  const locale = await getServerLocale();
   const { searchParams } = new URL(request.url);
   const status = searchParams.get("status") ?? undefined;
-  let tasks = getAllTasks(status);
+  let tasks = await getAllTasks(status, locale);
 
   if (user!.role === "technician") {
     tasks = tasks.filter((t) => t.technician_name === user!.name);
@@ -31,19 +38,24 @@ export async function PATCH(request: Request) {
   const { id, status } = body;
 
   if (!id || !status) {
-    return NextResponse.json({ error: "id and status required" }, { status: 400 });
+    return NextResponse.json(
+      { error: "id and status required" },
+      { status: 400 },
+    );
   }
 
   if (user!.role === "technician") {
-    const task = getTaskById(Number(id));
-    if (!task || task.technician_name !== user!.name) {
+    const existing = await getTaskById(Number(id));
+    if (!existing || existing.technician_name !== user!.name) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
   }
 
-  const task = updateTaskStatus(Number(id), status);
-  if (!task) {
+  const updated = await updateTaskStatus(Number(id), status);
+  if (!updated) {
     return NextResponse.json({ error: "Task not found" }, { status: 404 });
   }
-  return NextResponse.json(task);
+
+  revalidateOpsPages();
+  return NextResponse.json(updated);
 }

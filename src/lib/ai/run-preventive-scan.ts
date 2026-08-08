@@ -1,17 +1,21 @@
 import {
   analyzeStationPreventive,
   buildFleetSummary,
+  dataSourcesForLocale,
   readingPerformanceMetrics,
   type PreventiveMaintenanceReport,
   type StationPreventiveInsight,
 } from "@/lib/ai/preventive-maintenance";
+import { localizePreventiveReport } from "@/lib/ai/localize-report";
 import { enrichReportWithLlm } from "@/lib/ai/llm-summary";
 import { buildStationAiSummary } from "@/lib/ai/station-summary";
+import { buildDemoPreventiveReport } from "@/lib/demo/scenario";
 import {
   getAllAlerts,
   getAllStations,
   getAllTickets,
   getLatestPreventiveReport,
+  isDemoMode,
   savePreventiveReport,
   getStationReadings,
   getStationSolarConfig,
@@ -30,11 +34,20 @@ export async function runPreventiveScan(options?: {
   useLlm?: boolean;
 }): Promise<PreventiveMaintenanceReport> {
   const locale = options?.locale ?? "fr";
+
+  // Keep the single-case demo until demo mode is turned off.
+  // UI matches live tickets to hide/replace Schedule with ticket status.
+  if ((await isDemoMode()) && !options?.stationId) {
+    const report = buildDemoPreventiveReport(locale);
+    await savePreventiveReport(report);
+    return report;
+  }
+
   const stations = getAllStations().filter((s) =>
     options?.stationId ? s.id === options.stationId : true,
   );
-  const alerts = getAllAlerts();
-  const tickets = getAllTickets();
+  const alerts = await getAllAlerts();
+  const tickets = await getAllTickets();
 
   const insights: StationPreventiveInsight[] = stations.map((station) => {
     const config = getStationSolarConfig(station.id);
@@ -57,6 +70,7 @@ export async function runPreventiveScan(options?: {
       tickets,
       readingEfficiencyAvg: metrics.efficiencyAvg,
       readingPerformanceRatio: metrics.performanceRatio,
+      locale,
     });
 
     return {
@@ -70,13 +84,9 @@ export async function runPreventiveScan(options?: {
   let report: PreventiveMaintenanceReport = {
     generated_at: new Date().toISOString(),
     model: "solarops-predictive-v1",
+    locale,
     fleet_summary: buildFleetSummary(insights, locale),
-    data_sources: [
-      "station telemetry (48h)",
-      "open alerts",
-      "maintenance history",
-      "PV plant config (PR, soiling, health)",
-    ],
+    data_sources: dataSourcesForLocale(locale),
     stations: insights,
   };
 
@@ -85,7 +95,7 @@ export async function runPreventiveScan(options?: {
   }
 
   if (!options?.stationId) {
-    savePreventiveReport(report);
+    await savePreventiveReport(report);
   }
 
   return report;
@@ -96,15 +106,26 @@ export async function getPreventiveReport(options?: {
   stationId?: number;
   locale?: Locale;
 }): Promise<PreventiveMaintenanceReport> {
+  const locale = options?.locale ?? "fr";
+
   if (!options?.force && !options?.stationId) {
-    const cached = getLatestPreventiveReport();
-    if (cached && !isReportStale(cached.generated_at)) {
-      return cached;
+    const cached = await getLatestPreventiveReport();
+    if (cached) {
+      const fresh =
+        (await isDemoMode()) || !isReportStale(cached.generated_at);
+      if (fresh) {
+        // Language switch must only re-label text — scores/impacts stay identical.
+        const localized = localizePreventiveReport(cached, locale);
+        if ((cached.locale ?? "fr") !== locale) {
+          await savePreventiveReport(localized);
+        }
+        return localized;
+      }
     }
   }
 
   return runPreventiveScan({
     stationId: options?.stationId,
-    locale: options?.locale,
+    locale,
   });
 }
