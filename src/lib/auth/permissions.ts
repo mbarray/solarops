@@ -27,9 +27,10 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "map",
     "alerts",
     "maintenance",
+    "tasks",
     "telemetry",
   ],
-  technician: ["dashboard", "stations", "map", "tasks"],
+  technician: ["dashboard", "stations", "map", "tasks", "maintenance"],
 };
 
 export function canAccess(role: Role, permission: Permission): boolean {

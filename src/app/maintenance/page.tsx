@@ -1,44 +1,39 @@
 import { AppShell } from "@/components/layout/AppShell";
-import { PreventiveMaintenanceAI } from "@/components/maintenance/PreventiveMaintenanceAI";
-import { TicketCard } from "@/components/maintenance/TicketCard";
-import { getAllTickets } from "@/lib/db/queries";
+import { MaintenanceBoard } from "@/components/maintenance/MaintenanceBoard";
+import { AssignmentProcessGuide } from "@/components/ops/AssignmentProcessGuide";
+import { getActiveTickets, getAllTasks } from "@/lib/db/queries";
+import { getAllUsers } from "@/lib/auth/users";
 import { requirePermission } from "@/lib/auth/session";
 import { canManageTickets } from "@/lib/auth/permissions";
 import { getServerLocale } from "@/lib/i18n/server";
-import { getMessages } from "@/lib/i18n/messages";
-import { interpolate } from "@/lib/i18n/format";
 
 export const dynamic = "force-dynamic";
 
 export default async function MaintenancePage() {
   const user = await requirePermission("maintenance");
-  const tickets = getAllTickets();
-  const active = tickets.filter(
-    (t) => !["completed", "cancelled"].includes(t.status),
-  ).length;
-
   const locale = await getServerLocale();
-  const messages = getMessages(locale);
+  const tickets = await getActiveTickets(locale);
+  const tasks = await getAllTasks(undefined, locale);
+  const technicians = getAllUsers()
+    .filter((u) => u.role === "technician")
+    .map((u) => ({ name: u.name }));
+  const active = tickets.length;
 
   return (
     <AppShell
       activePath="/maintenance"
-      title={messages.nav.maintenance}
-      description={interpolate(messages.pages.maintenanceDescription, {
-        active,
-      })}
+      titleKey="nav.maintenance"
+      descriptionKey="pages.maintenanceDescription"
+      descriptionVars={{ active }}
     >
       <div className="space-y-6">
-        <PreventiveMaintenanceAI canCreateTicket={canManageTickets(user.role)} compact />
-        <div className="space-y-4">
-        {tickets.map((ticket) => (
-          <TicketCard
-            key={ticket.id}
-            ticket={ticket}
-            canManage={canManageTickets(user.role)}
-          />
-        ))}
-        </div>
+        <AssignmentProcessGuide variant="maintenance" />
+        <MaintenanceBoard
+          tickets={tickets}
+          tasks={tasks}
+          technicians={technicians}
+          canManage={canManageTickets(user.role)}
+        />
       </div>
     </AppShell>
   );

@@ -5,7 +5,10 @@ import { seedDatabase } from "./seed";
 import { seedUsers } from "@/lib/auth/users";
 import { seedSolarConfigs, generateSolarDataSync } from "@/lib/solar/generate";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+// Vercel serverless FS is read-only except /tmp — keep the demo DB there.
+const DATA_DIR = process.env.VERCEL
+  ? path.join("/tmp", "solarops-data")
+  : path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "solarops.db");
 
 let db: DatabaseSync | null = null;
@@ -109,6 +112,17 @@ CREATE TABLE IF NOT EXISTS station_solar_config (
   FOREIGN KEY (station_id) REFERENCES stations(id)
 );
 
+CREATE TABLE IF NOT EXISTS station_equipment (
+  station_id INTEGER PRIMARY KEY,
+  panel_wp REAL NOT NULL DEFAULT 400,
+  panels_per_string INTEGER NOT NULL DEFAULT 20,
+  string_count INTEGER NOT NULL DEFAULT 1,
+  inverter_count INTEGER NOT NULL DEFAULT 1,
+  mppt_per_inverter INTEGER NOT NULL DEFAULT 2,
+  inverter_rated_kw REAL NOT NULL DEFAULT 50,
+  FOREIGN KEY (station_id) REFERENCES stations(id)
+);
+
 CREATE TABLE IF NOT EXISTS weather_observations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   region TEXT NOT NULL,
@@ -138,7 +152,11 @@ function ensureInitialized(database: DatabaseSync): void {
   if (initialized) return;
 
   database.exec("PRAGMA busy_timeout = 5000;");
-  database.exec("PRAGMA journal_mode = WAL;");
+  database.exec(
+    process.env.VERCEL
+      ? "PRAGMA journal_mode = DELETE;"
+      : "PRAGMA journal_mode = WAL;",
+  );
   database.exec("PRAGMA foreign_keys = ON;");
   database.exec(SCHEMA);
 
@@ -151,11 +169,31 @@ function ensureInitialized(database: DatabaseSync): void {
   }
 
   database.exec(`
+    CREATE TABLE IF NOT EXISTS station_equipment (
+      station_id INTEGER PRIMARY KEY,
+      panel_wp REAL NOT NULL DEFAULT 400,
+      panels_per_string INTEGER NOT NULL DEFAULT 20,
+      string_count INTEGER NOT NULL DEFAULT 1,
+      inverter_count INTEGER NOT NULL DEFAULT 1,
+      mppt_per_inverter INTEGER NOT NULL DEFAULT 2,
+      inverter_rated_kw REAL NOT NULL DEFAULT 50,
+      FOREIGN KEY (station_id) REFERENCES stations(id)
+    );
+  `);
+
+  database.exec(`
     CREATE TABLE IF NOT EXISTS preventive_ai_reports (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       report_json TEXT NOT NULL,
       model TEXT NOT NULL,
       generated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS app_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
     );
   `);
 
@@ -168,12 +206,34 @@ function ensureInitialized(database: DatabaseSync): void {
   if (count === 0) {
     seedDatabase(database);
     seedSolarConfigs(database);
-    generateSolarDataSync(database, 7);
+    // Full 7-day generation is too slow for Vercel cold starts.
+    generateSolarDataSync(database, process.env.VERCEL ? 1 : 7);
   } else {
     seedSolarConfigs(database);
   }
 
   seedUsers();
+
+  // One-time: demo starts with no technician assignments.
+  const cleared = database
+    .prepare("SELECT value FROM app_meta WHERE key = ?")
+    .get("unassigned_init_v1") as { value: string } | undefined;
+  if (!cleared) {
+    database.exec("DELETE FROM technician_tasks");
+    database.exec(`
+      UPDATE maintenance_tickets
+      SET assigned_to = NULL,
+          status = CASE
+            WHEN status IN ('scheduled', 'in_progress') THEN 'open'
+            ELSE status
+          END,
+          scheduled_date = NULL
+      WHERE status != 'completed' AND status != 'cancelled'
+    `);
+    database
+      .prepare("INSERT INTO app_meta (key, value) VALUES (?, ?)")
+      .run("unassigned_init_v1", "1");
+  }
 
   initialized = true;
 }
