@@ -2,15 +2,23 @@
 
 import Link from "next/link";
 import { ArrowLeft, Calendar, Layers, MapPin } from "lucide-react";
-import { RefreshIntervalControl } from "@/components/ui/RefreshIntervalControl";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale } from "@/components/i18n/LocaleProvider";
+import { RefreshIntervalControl } from "@/components/ui/RefreshIntervalControl";
 import { LiveStationMetrics } from "@/components/telemetry/LiveStationMetrics";
+import { PlantHardwareTree } from "@/components/stations/PlantHardwareTree";
+import { StationEquipmentCard } from "@/components/stations/StationEquipmentCard";
 import { WeatherPanel } from "@/components/stations/WeatherPanel";
-import { useStationSolarSimulation } from "@/hooks/useStationSolarSimulation";
+import { useLiveStation } from "@/hooks/useLiveStation";
 import { useTelemetry } from "@/hooks/useTelemetry";
 import { formatLocalizedDate } from "@/lib/i18n/date";
-import type { Station, StationSolarConfig, WeatherObservation } from "@/types";
-import { useCallback } from "react";
+import type {
+  Alert,
+  MaintenanceTicket,
+  Station,
+  StationSolarConfig,
+  WeatherObservation,
+} from "@/types";
 
 export function StationVisualization({
   station,
@@ -32,7 +40,50 @@ export function StationVisualization({
   lng: number;
 }) {
   const { messages, locale } = useLocale();
-  const { live, applyTelemetry } = useStationSolarSimulation(station, solarConfig);
+  const { live, applyTelemetry } = useLiveStation(station);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [tickets, setTickets] = useState<MaintenanceTicket[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [aRes, tRes] = await Promise.all([
+          fetch("/api/alerts"),
+          fetch("/api/tickets"),
+        ]);
+        if (!aRes.ok || !tRes.ok) return;
+        const [aData, tData] = await Promise.all([aRes.json(), tRes.json()]);
+        if (cancelled) return;
+        const alertList = Array.isArray(aData)
+          ? aData
+          : Array.isArray(aData?.alerts)
+            ? aData.alerts
+            : [];
+        const ticketList = Array.isArray(tData)
+          ? tData
+          : Array.isArray(tData?.tickets)
+            ? tData.tickets
+            : [];
+        setAlerts(
+          alertList.filter(
+            (a: Alert) => Number(a.station_id) === Number(station.id),
+          ),
+        );
+        setTickets(
+          ticketList.filter(
+            (t: MaintenanceTicket) =>
+              Number(t.station_id) === Number(station.id),
+          ),
+        );
+      } catch {
+        /* twin still works without ops feed */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [station.id]);
 
   const handleTelemetry = useCallback(
     (event: {
@@ -56,6 +107,18 @@ export function StationVisualization({
     onEvent: handleTelemetry,
   });
 
+  const twinLive = useMemo(
+    () => ({
+      powerKw: live.powerKw,
+      irradiance: live.irradiance,
+      ghi: live.ghi,
+      dni: live.dni,
+      dhi: live.dhi,
+      efficiency: live.efficiency,
+      status: live.status,
+    }),
+    [live],
+  );
   return (
     <>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -82,6 +145,14 @@ export function StationVisualization({
         </div>
 
         <div className="space-y-4">
+          <StationEquipmentCard station={station} />
+          <PlantHardwareTree
+            station={station}
+            liveInputs={twinLive}
+            alerts={alerts}
+            tickets={tickets}
+          />
+
           <WeatherPanel
             observations={weather}
             config={solarConfig}
