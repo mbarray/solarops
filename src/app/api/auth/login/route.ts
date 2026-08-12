@@ -19,8 +19,24 @@ export async function POST(request: Request) {
     );
   }
 
-  await ensureDirectoryLoaded();
-  const user = authenticate(email.trim().toLowerCase(), password);
+  try {
+    await ensureDirectoryLoaded();
+  } catch (error) {
+    console.error("login: ensureDirectoryLoaded failed", error);
+    // Continue — authenticate can still use SQLite/demo seed.
+  }
+
+  let user;
+  try {
+    user = authenticate(email.trim().toLowerCase(), password);
+  } catch (error) {
+    console.error("login: authenticate failed", error);
+    return NextResponse.json(
+      { error: "Login temporarily unavailable" },
+      { status: 503 },
+    );
+  }
+
   if (!user) {
     return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
   }

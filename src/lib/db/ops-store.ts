@@ -1,6 +1,17 @@
 import { BlobPreconditionFailedError, get, put } from "@vercel/blob";
+import {
+  durableBlobConfigured,
+  durableStoreConfigured,
+  forceLocalBlobFallback,
+  isBlobUnavailableError,
+} from "@/lib/db/blob-durable";
 import { getDb } from "@/lib/db/index";
 import { getCachedDirectory } from "@/lib/db/directory-store";
+import {
+  readSecondaryDocument,
+  secondaryDurableConfigured,
+  writeSecondaryDocument,
+} from "@/lib/db/secondary-durable";
 import type { PreventiveMaintenanceReport } from "@/lib/ai/preventive-maintenance";
 import type {
   Alert,
@@ -10,6 +21,7 @@ import type {
 } from "@/types";
 
 const OPS_PATH = "ops/assignments.json";
+const OPS_REDIS_KEY = "solarops_ops_assignments";
 const MAX_SAVE_ATTEMPTS = 8;
 
 export type AlertOverride = {
@@ -54,12 +66,17 @@ function toPlain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function durableEnabled(): boolean {
-  return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+function blobEnabled(): boolean {
+  return durableBlobConfigured();
 }
 
-/** In-memory fallback when Blob token is unavailable (local single-process). */
+function secondaryEnabled(): boolean {
+  return secondaryDurableConfigured();
+}
+
+/** In-memory fallback when durable backends are unavailable (local single-process). */
 let memoryState: OpsState | null = null;
+let secondaryDocVersion: number | undefined;
 
 async function streamToText(stream: ReadableStream): Promise<string> {
   return new Response(stream).text();
@@ -295,41 +312,137 @@ async function writeBlob(state: OpsState, etag: string | undefined) {
   });
 }
 
+async function readSecondary(): Promise<LoadedOps | null> {
+  const doc = await readSecondaryDocument<OpsState>(OPS_REDIS_KEY);
+  if (!doc) return null;
+  if (!doc.payload?.tickets || !Array.isArray(doc.payload.tasks)) {
+    throw new Error("Invalid ops secondary payload");
+  }
+  secondaryDocVersion = doc.version;
+  return {
+    state: normalizeState(doc.payload),
+    etag: undefined,
+  };
+}
+
+async function writeSecondary(
+  state: OpsState,
+  expectedVersion: number | undefined,
+  force = false,
+) {
+  const result = await writeSecondaryDocument(
+    OPS_REDIS_KEY,
+    state,
+    expectedVersion,
+    { force },
+  );
+  if (!result.ok) throw new Error("SECONDARY_CAS_CONFLICT");
+  secondaryDocVersion = result.version;
+}
+
+async function loadFromSecondaryOrSeed(): Promise<OpsState> {
+  const loaded = await readSecondary();
+  if (loaded) {
+    const state = structuredClone(loaded.state);
+    reconcileTicketTaskSync(state);
+    memoryState = state;
+    return state;
+  }
+  const seeded = buildOpsStateFromSqlite();
+  try {
+    await writeSecondary(seeded, undefined);
+  } catch (error) {
+    console.error("ops secondary seed write failed", error);
+  }
+  const raced = await readSecondary();
+  if (raced) {
+    const state = structuredClone(raced.state);
+    reconcileTicketTaskSync(state);
+    memoryState = state;
+    return state;
+  }
+  memoryState = seeded;
+  return seeded;
+}
+
 export async function loadOpsState(): Promise<OpsState> {
-  if (!durableEnabled()) {
+  if (!durableStoreConfigured()) {
     if (!memoryState) memoryState = buildOpsStateFromSqlite();
     reconcileTicketTaskSync(memoryState);
     return memoryState;
   }
 
-  try {
-    const loaded = await readBlob();
-    if (!loaded) {
-      const seeded = buildOpsStateFromSqlite();
-      await writeBlob(seeded, undefined);
-      memoryState = seeded;
-      return seeded;
-    }
+  if (blobEnabled()) {
+    try {
+      const loaded = await readBlob();
+      if (!loaded) {
+        const seeded = buildOpsStateFromSqlite();
+        try {
+          await writeBlob(seeded, undefined);
+        } catch (error) {
+          if (isBlobUnavailableError(error)) {
+            forceLocalBlobFallback(error);
+            if (secondaryEnabled()) return loadFromSecondaryOrSeed();
+          } else {
+            throw error;
+          }
+        }
+        memoryState = seeded;
+        return seeded;
+      }
 
-    // Read path only — heal on the next mutation via withOpsState.
-    // Writing here raced every page load against schedule/status updates.
-    const state = structuredClone(loaded.state);
-    reconcileTicketTaskSync(state);
-    memoryState = state;
-    return state;
-  } catch (error) {
-    if (memoryState) {
-      console.error("loadOpsState falling back to memory", error);
+      const state = structuredClone(loaded.state);
+      reconcileTicketTaskSync(state);
+      memoryState = state;
+      return state;
+    } catch (error) {
+      if (isBlobUnavailableError(error)) {
+        forceLocalBlobFallback(error);
+        if (secondaryEnabled()) return loadFromSecondaryOrSeed();
+      } else if (memoryState) {
+        console.error("loadOpsState falling back to memory", error);
+        return memoryState;
+      } else {
+        throw error;
+      }
+      if (!memoryState) {
+        memoryState = buildOpsStateFromSqlite();
+        reconcileTicketTaskSync(memoryState);
+      }
       return memoryState;
     }
-    throw error;
   }
+
+  if (secondaryEnabled()) {
+    return loadFromSecondaryOrSeed();
+  }
+
+  if (!memoryState) memoryState = buildOpsStateFromSqlite();
+  reconcileTicketTaskSync(memoryState);
+  return memoryState;
 }
 
 export async function saveOpsState(state: OpsState): Promise<void> {
   memoryState = state;
-  if (!durableEnabled()) return;
-  await writeBlob(state, undefined);
+  if (!durableStoreConfigured()) return;
+  try {
+    if (blobEnabled()) {
+      await writeBlob(state, undefined);
+      return;
+    }
+    if (secondaryEnabled()) {
+      await writeSecondary(state, secondaryDocVersion, true);
+    }
+  } catch (error) {
+    if (isBlobUnavailableError(error)) {
+      forceLocalBlobFallback(error);
+      if (secondaryEnabled()) {
+        await writeSecondary(state, secondaryDocVersion, true);
+      }
+      return;
+    }
+    throw error;
+  }
 }
 
 /**
@@ -339,7 +452,7 @@ export async function saveOpsState(state: OpsState): Promise<void> {
 export async function withOpsState<T>(
   mutator: (state: OpsState) => T,
 ): Promise<T> {
-  if (!durableEnabled()) {
+  if (!durableStoreConfigured()) {
     if (!memoryState) memoryState = buildOpsStateFromSqlite();
     const draft = structuredClone(memoryState);
     const result = mutator(draft);
@@ -350,18 +463,55 @@ export async function withOpsState<T>(
 
   let lastError: unknown;
   for (let attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt++) {
-    const loaded = await readBlob();
-    const base = loaded?.state ?? buildOpsStateFromSqlite();
-    const etag = loaded?.etag;
-    const draft = structuredClone(base);
+    let base: OpsState;
+    let etag: string | undefined;
+    let secondaryVersion: number | undefined;
+
+    if (blobEnabled()) {
+      try {
+        const loaded = await readBlob();
+        base = loaded?.state ?? buildOpsStateFromSqlite();
+        etag = loaded?.etag;
+      } catch (error) {
+        if (isBlobUnavailableError(error)) {
+          forceLocalBlobFallback(error);
+          if (secondaryEnabled()) {
+            const loaded = await readSecondary();
+            base = loaded?.state ?? buildOpsStateFromSqlite();
+            secondaryVersion = secondaryDocVersion;
+          } else {
+            if (!memoryState) memoryState = buildOpsStateFromSqlite();
+            base = memoryState;
+          }
+        } else {
+          throw error;
+        }
+      }
+    } else if (secondaryEnabled()) {
+      const loaded = await readSecondary();
+      base = loaded?.state ?? buildOpsStateFromSqlite();
+      secondaryVersion = secondaryDocVersion;
+    } else {
+      if (!memoryState) memoryState = buildOpsStateFromSqlite();
+      const draft = structuredClone(memoryState);
+      const result = mutator(draft);
+      reconcileTicketTaskSync(draft);
+      memoryState = draft;
+      return result;
+    }
+
+    const draft = structuredClone(base!);
     const result = mutator(draft);
     reconcileTicketTaskSync(draft);
 
     try {
-      // Last attempt: force overwrite so the user never sees a raw ETag error.
-      const useEtag =
-        attempt < MAX_SAVE_ATTEMPTS - 1 ? etag : undefined;
-      await writeBlob(draft, useEtag);
+      if (blobEnabled()) {
+        const useEtag = attempt < MAX_SAVE_ATTEMPTS - 1 ? etag : undefined;
+        await writeBlob(draft, useEtag);
+      } else if (secondaryEnabled()) {
+        const force = attempt >= MAX_SAVE_ATTEMPTS - 1;
+        await writeSecondary(draft, secondaryVersion, force);
+      }
       memoryState = draft;
       return result;
     } catch (error) {
@@ -369,6 +519,24 @@ export async function withOpsState<T>(
       if (error instanceof BlobPreconditionFailedError) {
         await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
         continue;
+      }
+      if (error instanceof Error && error.message === "SECONDARY_CAS_CONFLICT") {
+        await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
+        continue;
+      }
+      if (isBlobUnavailableError(error)) {
+        forceLocalBlobFallback(error);
+        if (secondaryEnabled()) {
+          try {
+            await writeSecondary(draft, secondaryDocVersion, true);
+            memoryState = draft;
+            return result;
+          } catch (redisError) {
+            console.error("ops secondary fallback write failed", redisError);
+          }
+        }
+        memoryState = draft;
+        return result;
       }
       throw error;
     }

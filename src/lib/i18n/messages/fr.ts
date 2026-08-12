@@ -357,6 +357,7 @@ export const fr: VisualizationMessages = {
     confirmDeleteUser: "Supprimer ce compte utilisateur ?",
     createStationFailed: "Impossible de créer la centrale",
     createUserFailed: "Impossible de créer l'utilisateur",
+    emailAlreadyExists: "Cet e-mail existe déjà",
     updateFailed: "Impossible d'enregistrer",
     deleteFailed: "Suppression impossible",
     clearOpsHeading: "Vider alertes et maintenance",

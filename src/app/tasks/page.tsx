@@ -1,20 +1,23 @@
 import { AppShell } from "@/components/layout/AppShell";
 import { TechnicianAssignmentsView } from "@/components/tasks/TechnicianAssignmentsView";
 import { getAllTasks, getAllTickets } from "@/lib/db/queries";
-import { getAllUsers } from "@/lib/auth/users";
+import { listTechnicianOptions } from "@/lib/db/directory-db";
 import { requirePermission } from "@/lib/auth/session";
 import { getServerLocale } from "@/lib/i18n/server";
+import { connection } from "next/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function TasksPage() {
+  await connection();
   const user = await requirePermission("tasks");
   const locale = await getServerLocale();
-  let tasks = await getAllTasks(undefined, locale);
-  const tickets = await getAllTickets(undefined, locale);
-  const technicians = getAllUsers()
-    .filter((u) => u.role === "technician")
-    .map((u) => ({ name: u.name }));
+  const [allTasks, tickets, technicians] = await Promise.all([
+    getAllTasks(undefined, locale),
+    getAllTickets(undefined, locale),
+    listTechnicianOptions(),
+  ]);
+  let tasks = allTasks;
 
   if (user.role === "technician") {
     tasks = tasks.filter((task) => task.technician_name === user.name);

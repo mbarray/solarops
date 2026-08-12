@@ -8,13 +8,17 @@ import {
 } from "@/lib/demo/constants";
 import { getDb } from "@/lib/db/index";
 import {
+  ensureDirectoryLoaded,
+  syncDirectoryToSqlite,
+} from "@/lib/db/directory-db";
+import {
   loadOpsState,
   saveOpsState,
   withOpsState,
   type OpsState,
 } from "@/lib/db/ops-store";
 import type { Locale } from "@/lib/i18n/types";
-import type { Alert } from "@/types";
+import type { Alert, Station } from "@/types";
 
 export {
   DEMO_ALERT,
@@ -89,11 +93,25 @@ export function buildDemoPreventiveReport(
 function syncSqliteAlerts(alerts: Alert[]) {
   const db = getDb();
   db.exec("DELETE FROM alerts");
+  const stationIds = new Set(
+    (
+      db.prepare("SELECT id FROM stations").all() as Array<{ id: number }>
+    ).map((row) => Number(row.id)),
+  );
   const insert = db.prepare(
     `INSERT INTO alerts (id, station_id, severity, type, title, message, status, created_at, resolved_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const alert of alerts) {
+    if (!stationIds.has(Number(alert.station_id))) {
+      console.warn(
+        "Skipping sqlite alert mirror — unknown station_id",
+        alert.id,
+        alert.station_id,
+        alert.station_name,
+      );
+      continue;
+    }
     insert.run(
       alert.id,
       alert.station_id,
@@ -106,6 +124,27 @@ function syncSqliteAlerts(alerts: Alert[]) {
       alert.resolved_at,
     );
   }
+}
+
+/** Map demo fleet station_ids onto the live directory (IDs drift after CRUD). */
+export function remapDemoAlertsToStations(
+  alerts: Alert[],
+  stations: Station[],
+): Alert[] {
+  const byName = new Map(
+    stations.map((s) => [s.name.trim().toLowerCase(), s] as const),
+  );
+  const fallback = stations[0];
+  return alerts.map((alert) => {
+    const key = (alert.station_name ?? "").trim().toLowerCase();
+    const match = byName.get(key) ?? fallback;
+    if (!match) return alert;
+    return {
+      ...alert,
+      station_id: Number(match.id),
+      station_name: match.name,
+    };
+  });
 }
 
 /** Apply ticket/status overrides onto a freshly built fleet. */
@@ -193,18 +232,42 @@ export async function resetDemoScenario(locale: Locale = "fr"): Promise<{
   report: PreventiveMaintenanceReport;
   ops: OpsState;
 }> {
-  const db = getDb();
   const report = buildDemoPreventiveReport(locale);
-  const fleet = buildDemoAlerts();
+  let fleet = buildDemoAlerts();
 
-  db.exec("DELETE FROM technician_tasks");
-  db.exec("DELETE FROM maintenance_tickets");
-  invalidatePreventiveReports();
-  syncSqliteAlerts(fleet);
+  // Align demo station_ids with the durable directory before any SQLite FK writes.
+  try {
+    const directory = await ensureDirectoryLoaded();
+    try {
+      syncDirectoryToSqlite(directory);
+    } catch (error) {
+      console.error("resetDemoScenario syncDirectoryToSqlite failed", error);
+    }
+    fleet = remapDemoAlertsToStations(fleet, directory.stations);
+    const biougra = directory.stations.find(
+      (s) => s.name.trim().toLowerCase() === "biougra 01",
+    );
+    if (biougra && report.stations[0]) {
+      report.stations[0].station_id = Number(biougra.id);
+      report.stations[0].station_name = biougra.name;
+    }
+  } catch (error) {
+    console.error("resetDemoScenario directory remap failed", error);
+  }
 
-  db.prepare(
-    `INSERT INTO preventive_ai_reports (report_json, model, generated_at) VALUES (?, ?, ?)`,
-  ).run(JSON.stringify(report), report.model, report.generated_at);
+  // SQLite is an ephemeral mirror — never block durable Redis/ops reset on FK errors.
+  try {
+    const db = getDb();
+    db.exec("DELETE FROM technician_tasks");
+    db.exec("DELETE FROM maintenance_tickets");
+    invalidatePreventiveReports();
+    syncSqliteAlerts(fleet);
+    db.prepare(
+      `INSERT INTO preventive_ai_reports (report_json, model, generated_at) VALUES (?, ?, ?)`,
+    ).run(JSON.stringify(report), report.model, report.generated_at);
+  } catch (error) {
+    console.error("resetDemoScenario sqlite mirror failed", error);
+  }
 
   const ops = buildEmptyDemoOpsState(report, fleet);
   await saveOpsState(ops);

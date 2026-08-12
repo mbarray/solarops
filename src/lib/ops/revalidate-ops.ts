@@ -11,13 +11,13 @@ export function revalidateOpsPages() {
 
 /** Invalidate pages that list stations or users after directory CRUD. */
 export function revalidateDirectoryPages() {
-  revalidatePath("/");
-  revalidatePath("/stations");
-  revalidatePath("/map");
-  revalidatePath("/alerts");
-  revalidatePath("/maintenance");
-  revalidatePath("/maintenance/ai");
-  revalidatePath("/tasks");
-  revalidatePath("/telemetry");
-  revalidatePath("/admin/users");
+  revalidatePath("/", "layout");
+  revalidatePath("/stations", "page");
+  revalidatePath("/map", "page");
+  revalidatePath("/alerts", "page");
+  revalidatePath("/maintenance", "page");
+  revalidatePath("/maintenance/ai", "page");
+  revalidatePath("/tasks", "page");
+  revalidatePath("/telemetry", "page");
+  revalidatePath("/admin/users", "page");
 }

@@ -1,11 +1,12 @@
 import { getDb } from "@/lib/db/index";
 import { getCachedDirectory } from "@/lib/db/directory-store";
+import { DEMO_USERS } from "./demo-users";
 import { hashPassword, verifyPassword } from "./password";
 import {
   createSignedSessionToken,
   verifySignedSessionToken,
 } from "./signed-session";
-import type { Role, User, UserPublic } from "@/types";
+import type { User, UserPublic } from "@/types";
 
 function toPlain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -91,24 +92,16 @@ export function authenticate(
 
 export function seedUsers(): void {
   const db = getDb();
-  const count = (
-    db.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number }
-  ).count;
-  if (count > 0) return;
-
   const insert = db.prepare(
-    "INSERT INTO users (email, password_hash, name, role) VALUES (?, ?, ?, ?)",
+    `INSERT INTO users (email, password_hash, name, role)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(email) DO UPDATE SET
+       password_hash = excluded.password_hash,
+       name = excluded.name,
+       role = excluded.role`,
   );
 
-  const users: Array<[string, string, string, Role]> = [
-    ["youssef@solarops.com", hashPassword("admin123"), "Youssef El Amrani", "admin"],
-    ["nadia@solarops.com", hashPassword("operator123"), "Nadia El Fassi", "operator"],
-    ["mehdi@solarops.com", hashPassword("tech123"), "Mehdi Alaoui", "technician"],
-    ["salma@solarops.com", hashPassword("tech123"), "Salma Idrissi", "technician"],
-    ["karim@solarops.com", hashPassword("tech123"), "Karim Tazi", "technician"],
-  ];
-
-  for (const u of users) {
-    insert.run(...u);
+  for (const u of DEMO_USERS) {
+    insert.run(u.email, hashPassword(u.password), u.name, u.role);
   }
 }

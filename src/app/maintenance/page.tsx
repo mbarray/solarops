@@ -2,21 +2,23 @@ import { AppShell } from "@/components/layout/AppShell";
 import { MaintenanceBoard } from "@/components/maintenance/MaintenanceBoard";
 import { AssignmentProcessGuide } from "@/components/ops/AssignmentProcessGuide";
 import { getActiveTickets, getAllTasks } from "@/lib/db/queries";
-import { getAllUsers } from "@/lib/auth/users";
+import { listTechnicianOptions } from "@/lib/db/directory-db";
 import { requirePermission } from "@/lib/auth/session";
 import { canManageTickets } from "@/lib/auth/permissions";
 import { getServerLocale } from "@/lib/i18n/server";
+import { connection } from "next/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function MaintenancePage() {
+  await connection();
   const user = await requirePermission("maintenance");
   const locale = await getServerLocale();
-  const tickets = await getActiveTickets(locale);
-  const tasks = await getAllTasks(undefined, locale);
-  const technicians = getAllUsers()
-    .filter((u) => u.role === "technician")
-    .map((u) => ({ name: u.name }));
+  const [tickets, tasks, technicians] = await Promise.all([
+    getActiveTickets(locale),
+    getAllTasks(undefined, locale),
+    listTechnicianOptions(),
+  ]);
   const active = tickets.length;
 
   return (

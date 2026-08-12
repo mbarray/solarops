@@ -350,6 +350,7 @@ export const en: VisualizationMessages = {
     confirmDeleteUser: "Delete this user account?",
     createStationFailed: "Could not create station",
     createUserFailed: "Could not create user",
+    emailAlreadyExists: "Email already exists",
     updateFailed: "Could not save changes",
     deleteFailed: "Could not delete",
     clearOpsHeading: "Clear alerts & maintenance",

@@ -1,12 +1,15 @@
 import { AGADIR_STATIONS } from "@/lib/geo/agadir";
 import { normalizeEquipment } from "@/lib/solar/equipment";
 import { ensurePlantHardware } from "@/lib/solar/plant-hardware";
-import type { Station } from "@/types";
 import type { DirectoryState } from "./types";
 
 /**
- * Keep durable directory aligned with the canonical Albarray "01" fleet:
- * add missing sites, remove every other station.
+ * Ensure the Albarray "01" fleet exists after empty/corrupt recovery.
+ *
+ * Never overwrite admin edits (name/location/capacity/equipment). Missing
+ * canonical stations are only inserted when the directory has no stations
+ * yet, or when none of the canonical names are present — so deliberate
+ * deletes and field edits stick across logout/login.
  */
 export function syncCanonicalStations(state: DirectoryState): boolean {
   const canonicalByName = new Map(
@@ -14,52 +17,25 @@ export function syncCanonicalStations(state: DirectoryState): boolean {
   );
   let changed = false;
 
-  const kept: Station[] = [];
+  const presentCanonical = new Set<string>();
   for (const station of state.stations) {
     const key = station.name.trim().toLowerCase();
-    const template = canonicalByName.get(key);
-    if (!template) {
-      changed = true;
-      continue;
-    }
-    // Refresh geo/location from canonical so map markers stay correct.
-    if (
-      station.location !== template.location ||
-      station.latitude !== template.latitude ||
-      station.longitude !== template.longitude ||
-      station.capacity_kw !== template.capacity_kw ||
-      station.panel_count !== template.panel_count
-    ) {
-      station.location = template.location;
-      station.latitude = template.latitude;
-      station.longitude = template.longitude;
-      station.capacity_kw = template.capacity_kw;
-      station.panel_count = template.panel_count;
-      changed = true;
-    }
-    const prevEquipment = JSON.stringify(station.equipment ?? null);
-    station.equipment = normalizeEquipment(
-      station.equipment ?? template.equipment,
-      station.capacity_kw,
-      station.panel_count,
-    );
-    if (JSON.stringify(station.equipment) !== prevEquipment) {
-      changed = true;
-    }
-    const nextHardware = ensurePlantHardware(station);
-    if (
-      station.hardware !== nextHardware ||
-      station.hardware?.totals.module_count !== station.panel_count
-    ) {
-      station.hardware = nextHardware;
-      changed = true;
-    }
-    kept.push(station);
-    canonicalByName.delete(key);
+    if (!canonicalByName.has(key)) continue;
+    presentCanonical.add(key);
+    // Hardware twins are ephemeral — refresh in memory only.
+    station.hardware = ensurePlantHardware(station);
   }
-  state.stations = kept;
 
-  for (const template of canonicalByName.values()) {
+  const shouldSeedMissing =
+    state.stations.length === 0 || presentCanonical.size === 0;
+
+  if (!shouldSeedMissing) {
+    return changed;
+  }
+
+  for (const template of AGADIR_STATIONS) {
+    const key = template.name.trim().toLowerCase();
+    if (presentCanonical.has(key)) continue;
     state.stations.push({
       id: state.nextStationId++,
       name: template.name,
@@ -85,6 +61,48 @@ export function syncCanonicalStations(state: DirectoryState): boolean {
     changed = true;
   }
 
-  state.stations.sort((a, b) => a.name.localeCompare(b.name, "en"));
+  if (changed) {
+    state.stations.sort((a, b) => a.name.localeCompare(b.name, "en"));
+  }
+  return changed;
+}
+
+/** Restore any missing canonical plants (admin recovery / first seed). */
+export function seedMissingCanonicalStations(state: DirectoryState): boolean {
+  const existing = new Set(
+    state.stations.map((s) => s.name.trim().toLowerCase()),
+  );
+  let changed = false;
+  for (const template of AGADIR_STATIONS) {
+    const key = template.name.trim().toLowerCase();
+    if (existing.has(key)) continue;
+    state.stations.push({
+      id: state.nextStationId++,
+      name: template.name,
+      location: template.location,
+      capacity_kw: template.capacity_kw,
+      status: template.status,
+      current_output_kw: 0,
+      efficiency: template.efficiency,
+      panel_count: template.panel_count,
+      commissioned_at: template.commissioned_at,
+      last_maintenance_at: template.last_maintenance_at,
+      latitude: template.latitude,
+      longitude: template.longitude,
+      created_at: new Date().toISOString(),
+      equipment: normalizeEquipment(
+        template.equipment,
+        template.capacity_kw,
+        template.panel_count,
+      ),
+    });
+    const created = state.stations[state.stations.length - 1]!;
+    created.hardware = ensurePlantHardware(created);
+    existing.add(key);
+    changed = true;
+  }
+  if (changed) {
+    state.stations.sort((a, b) => a.name.localeCompare(b.name, "en"));
+  }
   return changed;
 }

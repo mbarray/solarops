@@ -155,7 +155,7 @@ Admin APIs (`/api/admin/stations`, `/api/admin/users`) call `directory-db` exclu
 
 **Blob path:** `directory/db.json` (primary). On first load, if only the legacy `ops/directory.json` exists, it is read and rewritten to the primary path (one-time migration).
 
-**Why Blob (not Postgres yet):** Vercel env for this project currently has `BLOB_READ_WRITE_TOKEN` only — no `DATABASE_URL` / Neon. Blob is the durable production directory DB until Postgres is provisioned.
+**Why Blob / Redis (not Postgres yet):** Production durability prefers private Vercel Blob (`BLOB_READ_WRITE_TOKEN`). When Blob is suspended or missing, Upstash Redis (`UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`) is the durable fallback for the same JSON documents. No `DATABASE_URL` / Neon yet.
 
 **Postgres migration path (when ready)**
 
@@ -168,7 +168,7 @@ Do **not** add a second ephemeral SQLite file on Vercel as “durable” storage
 
 ### Canonical fleet sync
 
-`syncCanonicalStations` in `src/lib/db/directory/canonical.ts` keeps durable stations aligned with `AGADIR_STATIONS` (add missing “01” sites, drop non-canonical names, refresh geo/capacity/equipment/hardware).
+`syncCanonicalStations` in `src/lib/db/directory/canonical.ts` keeps durable stations aligned with `AGADIR_STATIONS` (add missing “01” sites, refresh geo/capacity/equipment/hardware for matches). Admin-created stations with other names are preserved.
 
 ---
 
@@ -490,6 +490,8 @@ Seeded only when the users table is empty (`seedUsers` in `src/lib/auth/users.ts
 | Role | Name | Email | Password |
 |------|------|-------|----------|
 | Admin | Youssef El Amrani | youssef@solarops.com | admin123 |
+| Admin | Mohamed Barray | mohamed@solarops.com | admin123 |
+| Operator | Malak Barray | malak@solarops.com | admin123 |
 | Operator | Nadia El Fassi | nadia@solarops.com | operator123 |
 | Technician | Mehdi Alaoui | mehdi@solarops.com | tech123 |
 | Technician | Salma Idrissi | salma@solarops.com | tech123 |
@@ -575,7 +577,9 @@ Repository: `src/lib/db/directory-db.ts` (Blob-backed dedicated directory DB).
 
 | Variable | Role |
 |----------|------|
-| `BLOB_READ_WRITE_TOKEN` | Enables durable Blob directory DB + ops |
+| `BLOB_READ_WRITE_TOKEN` | Enables durable Blob directory DB + ops (preferred when store is active) |
+| `EDGE_CONFIG` / `EDGE_CONFIG_ID` / `SOLAROPS_EDGE_WRITE_TOKEN` / `SOLAROPS_TEAM_ID` | Edge Config durable fallback for directory + ops JSON |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Optional Redis durable fallback (preferred over Edge Config when set) |
 | `DATABASE_URL` | (Future) Neon/Postgres for directory tables — not linked yet |
 | `SESSION_SECRET` | HMAC session signing (preferred) |
 | `SOLAROPS_SESSION_SECRET` | Alternate session secret name |

@@ -20,6 +20,7 @@ const STATUSES: StationStatus[] = [
 type StationBody = {
   id?: number;
   name?: string;
+  lookupName?: string;
   location?: string;
   capacity_kw?: number;
   panel_count?: number;
@@ -100,19 +101,32 @@ export async function POST(request: Request) {
   const longitude =
     body.longitude == null ? -9.5981 : Number(body.longitude);
 
-  const station = await createStation({
-    name,
-    location,
-    capacity_kw,
-    panel_count,
-    latitude: Number.isFinite(latitude) ? latitude : 30.4278,
-    longitude: Number.isFinite(longitude) ? longitude : -9.5981,
-    status: body.status,
-    equipment: parseEquipment(body.equipment),
-  });
+  try {
+    const station = await createStation({
+      name,
+      location,
+      capacity_kw,
+      panel_count,
+      latitude: Number.isFinite(latitude) ? latitude : 30.4278,
+      longitude: Number.isFinite(longitude) ? longitude : -9.5981,
+      status: body.status,
+      equipment: parseEquipment(body.equipment),
+    });
 
-  revalidateDirectoryPages();
-  return NextResponse.json({ station }, { status: 201 });
+    revalidateDirectoryPages();
+    return NextResponse.json({ station }, { status: 201 });
+  } catch (error) {
+    console.error("createStation failed", error);
+    const message =
+      error instanceof Error ? error.message : "Could not create station";
+    const status =
+      /unauthorized|invalidToken|Edge Config|durable store unavailable/i.test(
+        message,
+      )
+        ? 503
+        : 500;
+    return NextResponse.json({ error: message }, { status });
+  }
 }
 
 export async function PATCH(request: Request) {
@@ -131,6 +145,7 @@ export async function PATCH(request: Request) {
 
   const id = Number(body.id);
   const name = body.name?.trim() ?? "";
+  const lookupName = body.lookupName?.trim() || undefined;
   const location = body.location?.trim() ?? "";
   const capacity_kw = Number(body.capacity_kw);
   const panel_count = Number(body.panel_count);
@@ -165,24 +180,32 @@ export async function PATCH(request: Request) {
   const longitude =
     body.longitude == null ? null : Number(body.longitude);
 
-  const station = await updateStation(id, {
-    name,
-    location,
-    capacity_kw,
-    panel_count,
-    latitude: latitude != null && Number.isFinite(latitude) ? latitude : null,
-    longitude:
-      longitude != null && Number.isFinite(longitude) ? longitude : null,
-    status: body.status,
-    equipment: parseEquipment(body.equipment),
-  });
+  try {
+    const station = await updateStation(id, {
+      name,
+      location,
+      capacity_kw,
+      panel_count,
+      latitude: latitude != null && Number.isFinite(latitude) ? latitude : null,
+      longitude:
+        longitude != null && Number.isFinite(longitude) ? longitude : null,
+      status: body.status,
+      equipment: parseEquipment(body.equipment),
+      lookup_name: lookupName,
+    });
 
-  if (!station) {
-    return NextResponse.json({ error: "Station not found" }, { status: 404 });
+    if (!station) {
+      return NextResponse.json({ error: "Station not found" }, { status: 404 });
+    }
+
+    revalidateDirectoryPages();
+    return NextResponse.json({ station });
+  } catch (error) {
+    console.error("updateStation failed", error);
+    const message =
+      error instanceof Error ? error.message : "Could not update station";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
-
-  revalidateDirectoryPages();
-  return NextResponse.json({ station });
 }
 
 export async function DELETE(request: Request) {
@@ -194,43 +217,52 @@ export async function DELETE(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const id = Number(searchParams.get("id"));
+  const name = searchParams.get("name")?.trim() || undefined;
   if (!Number.isFinite(id) || id <= 0) {
     return NextResponse.json({ error: "Invalid station id" }, { status: 400 });
   }
 
-  const deleted = await deleteStation(id);
-  if (!deleted) {
-    return NextResponse.json({ error: "Station not found" }, { status: 404 });
-  }
+  try {
+    const deleted = await deleteStation(id, { name });
+    if (!deleted) {
+      return NextResponse.json({ error: "Station not found" }, { status: 404 });
+    }
 
-  await withOpsState((state) => {
-    const ticketIds = new Set(
-      state.tickets
-        .filter((t) => Number(t.station_id) === id)
-        .map((t) => Number(t.id)),
-    );
-    state.tickets = state.tickets.filter((t) => Number(t.station_id) !== id);
-    state.tasks = state.tasks.filter(
-      (t) => !ticketIds.has(Number(t.ticket_id)),
-    );
-    if (state.demoAlerts?.length) {
-      state.demoAlerts = state.demoAlerts.filter(
-        (a) => Number(a.station_id) !== id,
+    await withOpsState((state) => {
+      const ticketIds = new Set(
+        state.tickets
+          .filter((t) => Number(t.station_id) === id)
+          .map((t) => Number(t.id)),
       );
-      state.demoAlert = state.demoAlerts[0] ?? null;
-    } else if (state.demoAlert && Number(state.demoAlert.station_id) === id) {
-      state.demoAlert = null;
-    }
-    if (state.preventiveReport) {
-      state.preventiveReport = {
-        ...state.preventiveReport,
-        stations: state.preventiveReport.stations.filter(
-          (s) => Number(s.station_id) !== id,
-        ),
-      };
-    }
-  });
+      // Also clear ops linked by name-matched durable id if id drifted.
+      state.tickets = state.tickets.filter((t) => Number(t.station_id) !== id);
+      state.tasks = state.tasks.filter(
+        (t) => !ticketIds.has(Number(t.ticket_id)),
+      );
+      if (state.demoAlerts?.length) {
+        state.demoAlerts = state.demoAlerts.filter(
+          (a) => Number(a.station_id) !== id,
+        );
+        state.demoAlert = state.demoAlerts[0] ?? null;
+      } else if (state.demoAlert && Number(state.demoAlert.station_id) === id) {
+        state.demoAlert = null;
+      }
+      if (state.preventiveReport) {
+        state.preventiveReport = {
+          ...state.preventiveReport,
+          stations: state.preventiveReport.stations.filter(
+            (s) => Number(s.station_id) !== id,
+          ),
+        };
+      }
+    });
 
-  revalidateDirectoryPages();
-  return NextResponse.json({ ok: true, id });
+    revalidateDirectoryPages();
+    return NextResponse.json({ ok: true, id });
+  } catch (error) {
+    console.error("deleteStation failed", error);
+    const message =
+      error instanceof Error ? error.message : "Could not delete station";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
 }

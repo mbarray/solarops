@@ -21,7 +21,9 @@
     "telemetry:simulate": "node scripts/inverter-simulator.mjs"
   },
   "dependencies": {
+    "@upstash/redis": "^1.38.2",
     "@vercel/blob": "^2.6.1",
+    "@vercel/edge-config": "^1.5.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "leaflet": "^1.9.4",

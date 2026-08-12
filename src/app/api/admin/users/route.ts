@@ -112,6 +112,7 @@ export async function PATCH(request: Request) {
     id?: number;
     name?: string;
     email?: string;
+    lookupEmail?: string;
     role?: Role;
     password?: string;
   };
@@ -124,6 +125,7 @@ export async function PATCH(request: Request) {
   const id = Number(body.id);
   const name = body.name?.trim() ?? "";
   const email = body.email?.trim().toLowerCase() ?? "";
+  const lookupEmail = body.lookupEmail?.trim().toLowerCase() || undefined;
   const role = body.role;
   const password = body.password?.trim() ?? "";
 
@@ -155,6 +157,7 @@ export async function PATCH(request: Request) {
       email,
       role,
       password_hash: password ? hashPassword(password) : undefined,
+      lookup_email: lookupEmail,
     });
     if (!updated) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
@@ -181,12 +184,13 @@ export async function DELETE(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const id = Number(searchParams.get("id"));
+  const email = searchParams.get("email")?.trim().toLowerCase() || undefined;
   if (!Number.isFinite(id) || id <= 0) {
     return NextResponse.json({ error: "Invalid user id" }, { status: 400 });
   }
 
   try {
-    const deleted = await deleteUser(id, { actorId: actor!.id });
+    const deleted = await deleteUser(id, { actorId: actor!.id, email });
     if (!deleted) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
