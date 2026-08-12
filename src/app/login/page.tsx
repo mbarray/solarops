@@ -22,27 +22,34 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
 
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    });
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
 
-    if (!res.ok) {
-      const data = await res.json();
-      const apiError =
-        typeof data.error === "string" ? data.error : undefined;
-      if (apiError === "Invalid credentials") {
-        setError(auth.invalidCredentials);
-      } else {
-        setError(auth.loginFailed);
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        const apiError =
+          typeof data?.error === "string" ? data.error : undefined;
+        if (apiError === "Invalid credentials") {
+          setError(auth.invalidCredentials);
+        } else {
+          setError(auth.loginFailed);
+        }
+        return;
       }
-      setLoading(false);
-      return;
-    }
 
-    router.push("/map");
-    router.refresh();
+      router.push("/map");
+      router.refresh();
+    } catch {
+      setError(auth.loginFailed);
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (

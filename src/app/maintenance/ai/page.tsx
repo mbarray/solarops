@@ -2,20 +2,22 @@ import { AppShell } from "@/components/layout/AppShell";
 import { PreventiveMaintenanceAI } from "@/components/maintenance/PreventiveMaintenanceAI";
 import { requirePermission } from "@/lib/auth/session";
 import { canManageTickets } from "@/lib/auth/permissions";
-import { getAllUsers } from "@/lib/auth/users";
+import { listTechnicianOptions } from "@/lib/db/directory-db";
 import { getActiveTickets } from "@/lib/db/queries";
 import { getServerLocale } from "@/lib/i18n/server";
 import { getPreventiveReport } from "@/lib/ai/run-preventive-scan";
+import { connection } from "next/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function MaintenanceAiPage() {
+  await connection();
   const user = await requirePermission("maintenance");
   const locale = await getServerLocale();
-  const technicians = getAllUsers()
-    .filter((u) => u.role === "technician")
-    .map((u) => ({ name: u.name }));
-  const tickets = await getActiveTickets(locale);
+  const [technicians, tickets] = await Promise.all([
+    listTechnicianOptions(),
+    getActiveTickets(locale),
+  ]);
 
   await getPreventiveReport({ locale }).catch(() => null);
 

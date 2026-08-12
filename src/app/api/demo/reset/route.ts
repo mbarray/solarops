@@ -12,22 +12,29 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: denied.error }, { status: denied.status });
   }
 
-  const locale = await getServerLocale();
-  const result = await resetDemoScenario(locale);
-  revalidateOpsPages();
+  try {
+    const locale = await getServerLocale();
+    const result = await resetDemoScenario(locale);
+    revalidateOpsPages();
 
-  return NextResponse.json({
-    ok: true,
-    alertId: result.alertId,
-    alertIds: result.alertIds,
-    alerts: result.alertIds.length,
-    tickets: 0,
-    tasks: 0,
-    aiStations: result.report.stations.length,
-    aiRecommendations: result.report.stations.reduce(
-      (sum, s) => sum + s.recommendations.length,
-      0,
-    ),
-    demoMode: true,
-  });
+    return NextResponse.json({
+      ok: true,
+      alertId: result.alertId,
+      alertIds: result.alertIds,
+      alerts: result.alertIds.length,
+      tickets: 0,
+      tasks: 0,
+      aiStations: result.report.stations.length,
+      aiRecommendations: result.report.stations.reduce(
+        (sum, s) => sum + s.recommendations.length,
+        0,
+      ),
+      demoMode: true,
+    });
+  } catch (error) {
+    console.error("demo reset failed", error);
+    const message =
+      error instanceof Error ? error.message : "Could not reset demo";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
 }

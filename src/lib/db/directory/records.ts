@@ -59,10 +59,20 @@ export function updateStationRecord(
     longitude?: number | null;
     status?: StationStatus;
     equipment?: Partial<StationEquipment> | null;
+    /** Original name when the UI id may be stale or the name is changing. */
+    lookup_name?: string;
   },
 ): (state: DirectoryState) => Station | null {
   return (state) => {
-    const station = state.stations.find((s) => Number(s.id) === Number(id));
+    const nameKey = input.name.trim().toLowerCase();
+    const lookupKey =
+      input.lookup_name?.trim().toLowerCase() || nameKey;
+    let station = state.stations.find((s) => Number(s.id) === Number(id));
+    if (!station && lookupKey) {
+      station = state.stations.find(
+        (s) => s.name.trim().toLowerCase() === lookupKey,
+      );
+    }
     if (!station) return null;
     station.name = input.name.trim();
     station.location = input.location.trim();
@@ -91,10 +101,20 @@ export function updateStationRecord(
 
 export function deleteStationRecord(
   id: number,
+  opts?: { name?: string },
 ): (state: DirectoryState) => boolean {
   return (state) => {
+    const nameKey = opts?.name?.trim().toLowerCase();
     const before = state.stations.length;
-    state.stations = state.stations.filter((s) => Number(s.id) !== Number(id));
+    const target =
+      state.stations.find((s) => Number(s.id) === Number(id)) ??
+      (nameKey
+        ? state.stations.find((s) => s.name.trim().toLowerCase() === nameKey)
+        : undefined);
+    if (!target) return false;
+    state.stations = state.stations.filter(
+      (s) => Number(s.id) !== Number(target.id),
+    );
     return state.stations.length < before;
   };
 }
@@ -130,15 +150,23 @@ export function updateUserRecord(
     email: string;
     role?: Role;
     password_hash?: string;
+    /** Original email when the UI id may be stale or the address is changing. */
+    lookup_email?: string;
   },
 ): (state: DirectoryState) => User | null {
   return (state) => {
-    const user = state.users.find((u) => Number(u.id) === Number(id));
-    if (!user) return null;
     const email = input.email.trim().toLowerCase();
+    const lookupEmail =
+      input.lookup_email?.trim().toLowerCase() || email;
+    let user = state.users.find((u) => Number(u.id) === Number(id));
+    // Fallback: UI may hold an in-memory demo id that never hit durable store.
+    if (!user && lookupEmail) {
+      user = state.users.find((u) => u.email === lookupEmail);
+    }
+    if (!user) return null;
     if (
       state.users.some(
-        (u) => u.email === email && Number(u.id) !== Number(id),
+        (u) => u.email === email && Number(u.id) !== Number(user!.id),
       )
     ) {
       throw new Error("Email already exists");
@@ -159,12 +187,17 @@ export function updateUserRecord(
 
 export function deleteUserRecord(
   id: number,
-  opts?: { actorId?: number },
+  opts?: { actorId?: number; email?: string },
 ): (state: DirectoryState) => boolean {
   return (state) => {
-    const user = state.users.find((u) => Number(u.id) === Number(id));
+    const emailKey = opts?.email?.trim().toLowerCase();
+    const user =
+      state.users.find((u) => Number(u.id) === Number(id)) ??
+      (emailKey
+        ? state.users.find((u) => u.email === emailKey)
+        : undefined);
     if (!user) return false;
-    if (opts?.actorId && Number(opts.actorId) === Number(id)) {
+    if (opts?.actorId && Number(opts.actorId) === Number(user.id)) {
       throw new Error("Cannot delete your own account");
     }
     if (user.role === "admin") {
@@ -173,7 +206,7 @@ export function deleteUserRecord(
         throw new Error("Cannot delete the last admin");
       }
     }
-    state.users = state.users.filter((u) => Number(u.id) !== Number(id));
+    state.users = state.users.filter((u) => Number(u.id) !== Number(user.id));
     return true;
   };
 }

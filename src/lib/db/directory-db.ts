@@ -75,6 +75,7 @@ export type StationWriteInput = {
   longitude?: number | null;
   status?: StationStatus;
   equipment?: Partial<StationEquipment> | null;
+  lookup_name?: string;
 };
 
 export async function createStation(
@@ -90,8 +91,11 @@ export async function updateStation(
   return withDirectoryState(updateStationRecord(id, input));
 }
 
-export async function deleteStation(id: number): Promise<boolean> {
-  return withDirectoryState(deleteStationRecord(id));
+export async function deleteStation(
+  id: number,
+  opts?: { name?: string },
+): Promise<boolean> {
+  return withDirectoryState(deleteStationRecord(id, opts));
 }
 
 // ── Users ──────────────────────────────────────────────────────────────────
@@ -101,6 +105,14 @@ export async function listUsers(): Promise<User[]> {
   return toPlain(
     [...state.users].sort((a, b) => a.name.localeCompare(b.name, "en")),
   );
+}
+
+/** Technician picker options for alerts / maintenance / tasks UIs. */
+export async function listTechnicianOptions(): Promise<Array<{ name: string }>> {
+  const users = await listUsers();
+  return users
+    .filter((u) => u.role === "technician")
+    .map((u) => ({ name: u.name }));
 }
 
 export async function getUser(id: number): Promise<User | null> {
@@ -121,6 +133,7 @@ export type UserUpdateInput = {
   email: string;
   role?: Role;
   password_hash?: string;
+  lookup_email?: string;
 };
 
 export async function createUser(input: UserCreateInput): Promise<User> {
@@ -136,7 +149,7 @@ export async function updateUser(
 
 export async function deleteUser(
   id: number,
-  opts?: { actorId?: number },
+  opts?: { actorId?: number; email?: string },
 ): Promise<boolean> {
   return withDirectoryState(deleteUserRecord(id, opts));
 }

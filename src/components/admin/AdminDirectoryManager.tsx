@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLocale } from "@/components/i18n/LocaleProvider";
 import { PasswordField } from "@/components/ui/PasswordField";
@@ -125,9 +125,68 @@ export function AdminDirectoryManager({
 
   const [stationForm, setStationForm] = useState<StationForm>(emptyStationForm);
   const [editingStationId, setEditingStationId] = useState<number | null>(null);
+  const [editingStationName, setEditingStationName] = useState<string | null>(
+    null,
+  );
 
   const [userForm, setUserForm] = useState<UserForm>(emptyUserForm);
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
+  const [editingUserEmail, setEditingUserEmail] = useState<string | null>(null);
+
+  async function reloadDirectoryFromApi() {
+    try {
+      const [usersRes, stationsRes] = await Promise.all([
+        fetch("/api/admin/users", { cache: "no-store" }),
+        fetch("/api/admin/stations", { cache: "no-store" }),
+      ]);
+      const usersData = (await usersRes.json().catch(() => null)) as {
+        users?: UserPublic[];
+      } | null;
+      const stationsData = (await stationsRes.json().catch(() => null)) as {
+        stations?: Station[];
+      } | null;
+      if (usersRes.ok && Array.isArray(usersData?.users)) {
+        setUsers(usersData.users);
+      }
+      if (stationsRes.ok && Array.isArray(stationsData?.stations)) {
+        setStations(stationsData.stations);
+      }
+    } catch (error) {
+      console.error("reloadDirectoryFromApi failed", error);
+    }
+  }
+
+  // Authoritative list comes from the admin APIs — never trust a stale RSC
+  // payload that can wipe freshly created rows after router.refresh().
+  useEffect(() => {
+    void reloadDirectoryFromApi();
+  }, []);
+
+  useEffect(() => {
+    setEditingStationId((current) => {
+      if (current == null) return current;
+      if (stations.some((s) => Number(s.id) === Number(current))) {
+        return current;
+      }
+      const key = (editingStationName || stationForm.name).trim().toLowerCase();
+      const byName = stations.find(
+        (s) => s.name.trim().toLowerCase() === key,
+      );
+      return byName ? Number(byName.id) : null;
+    });
+  }, [stations, stationForm.name, editingStationName]);
+
+  useEffect(() => {
+    setEditingUserId((current) => {
+      if (current == null) return current;
+      if (users.some((u) => Number(u.id) === Number(current))) {
+        return current;
+      }
+      const key = (editingUserEmail || userForm.email).trim().toLowerCase();
+      const byEmail = users.find((u) => u.email === key);
+      return byEmail ? Number(byEmail.id) : null;
+    });
+  }, [users, userForm.email, editingUserEmail]);
 
   const sortedUsers = useMemo(
     () => [...users].sort((x, y) => x.name.localeCompare(y.name)),
@@ -194,7 +253,12 @@ export function AdminDirectoryManager({
     setSavingStation(true);
     try {
       const payload = {
-        ...(editingStationId ? { id: editingStationId } : {}),
+        ...(editingStationId
+          ? {
+              id: editingStationId,
+              lookupName: editingStationName || stationForm.name,
+            }
+          : {}),
         name: stationForm.name,
         location: stationForm.location,
         capacity_kw: Number(stationForm.capacity_kw),
@@ -218,16 +282,13 @@ export function AdminDirectoryManager({
           data?.error ||
             (editingStationId ? a.updateFailed : a.createStationFailed),
         );
+        await reloadDirectoryFromApi();
         return;
       }
-      setStations((prev) => {
-        const next = editingStationId
-          ? prev.map((s) => (s.id === data.station!.id ? data.station! : s))
-          : [...prev, data.station!];
-        return next.sort((x, y) => x.name.localeCompare(y.name));
-      });
       setStationForm(emptyStationForm());
       setEditingStationId(null);
+      setEditingStationName(null);
+      await reloadDirectoryFromApi();
       router.refresh();
     } finally {
       setSavingStation(false);
@@ -236,31 +297,44 @@ export function AdminDirectoryManager({
 
   function startEditStation(station: Station) {
     setEditingStationId(station.id);
+    setEditingStationName(station.name);
     setStationForm(stationToForm(station));
     setStationError("");
   }
 
   function cancelEditStation() {
     setEditingStationId(null);
+    setEditingStationName(null);
     setStationForm(emptyStationForm());
     setStationError("");
   }
 
-  async function deleteStation(id: number) {
+  async function deleteStation(station: Station) {
     if (!window.confirm(a.confirmDeleteStation)) return;
-    setBusyId(`station-${id}`);
+    setBusyId(`station-${station.id}`);
     setStationError("");
     try {
-      const res = await fetch(`/api/admin/stations?id=${id}`, {
+      const params = new URLSearchParams({
+        id: String(station.id),
+        name: station.name,
+      });
+      const res = await fetch(`/api/admin/stations?${params}`, {
         method: "DELETE",
       });
       const data = (await res.json().catch(() => null)) as { error?: string };
       if (!res.ok) {
         setStationError(data?.error || a.deleteFailed);
+        await reloadDirectoryFromApi();
         return;
       }
-      setStations((prev) => prev.filter((s) => s.id !== id));
-      if (editingStationId === id) cancelEditStation();
+      if (
+        editingStationId === station.id ||
+        editingStationName?.trim().toLowerCase() ===
+          station.name.trim().toLowerCase()
+      ) {
+        cancelEditStation();
+      }
+      await reloadDirectoryFromApi();
       router.refresh();
     } finally {
       setBusyId(null);
@@ -277,7 +351,12 @@ export function AdminDirectoryManager({
         return;
       }
       const payload = {
-        ...(editingUserId ? { id: editingUserId } : {}),
+        ...(editingUserId
+          ? {
+              id: editingUserId,
+              lookupEmail: editingUserEmail || userForm.email,
+            }
+          : {}),
         name: userForm.name,
         email: userForm.email,
         role: userForm.role,
@@ -297,19 +376,22 @@ export function AdminDirectoryManager({
         user?: UserPublic;
       };
       if (!res.ok || !data?.user) {
-        setUserError(
-          data?.error || (editingUserId ? a.updateFailed : a.createUserFailed),
-        );
+        const raw = data?.error || "";
+        if (/already exists/i.test(raw)) {
+          setUserError(a.emailAlreadyExists);
+        } else {
+          setUserError(
+            raw || (editingUserId ? a.updateFailed : a.createUserFailed),
+          );
+        }
+        // Conflict usually means the row exists in Redis but a stale UI hid it.
+        await reloadDirectoryFromApi();
         return;
       }
-      setUsers((prev) => {
-        const next = editingUserId
-          ? prev.map((u) => (u.id === data.user!.id ? data.user! : u))
-          : [...prev, data.user!];
-        return next.sort((x, y) => x.name.localeCompare(y.name));
-      });
       setUserForm(emptyUserForm());
       setEditingUserId(null);
+      setEditingUserEmail(null);
+      await reloadDirectoryFromApi();
       router.refresh();
     } finally {
       setSavingUser(false);
@@ -318,6 +400,7 @@ export function AdminDirectoryManager({
 
   function startEditUser(user: UserPublic) {
     setEditingUserId(user.id);
+    setEditingUserEmail(user.email);
     setUserForm({
       name: user.name,
       email: user.email,
@@ -329,25 +412,36 @@ export function AdminDirectoryManager({
 
   function cancelEditUser() {
     setEditingUserId(null);
+    setEditingUserEmail(null);
     setUserForm(emptyUserForm());
     setUserError("");
   }
 
-  async function deleteUser(id: number) {
+  async function deleteUser(user: UserPublic) {
     if (!window.confirm(a.confirmDeleteUser)) return;
-    setBusyId(`user-${id}`);
+    setBusyId(`user-${user.id}`);
     setUserError("");
     try {
-      const res = await fetch(`/api/admin/users?id=${id}`, {
+      const params = new URLSearchParams({
+        id: String(user.id),
+        email: user.email,
+      });
+      const res = await fetch(`/api/admin/users?${params}`, {
         method: "DELETE",
       });
       const data = (await res.json().catch(() => null)) as { error?: string };
       if (!res.ok) {
         setUserError(data?.error || a.deleteFailed);
+        await reloadDirectoryFromApi();
         return;
       }
-      setUsers((prev) => prev.filter((u) => u.id !== id));
-      if (editingUserId === id) cancelEditUser();
+      if (
+        editingUserId === user.id ||
+        editingUserEmail === user.email.toLowerCase()
+      ) {
+        cancelEditUser();
+      }
+      await reloadDirectoryFromApi();
       router.refresh();
     } finally {
       setBusyId(null);
@@ -670,7 +764,7 @@ export function AdminDirectoryManager({
                         type="button"
                         className={btnDanger}
                         disabled={busyId === `station-${station.id}`}
-                        onClick={() => deleteStation(station.id)}
+                        onClick={() => deleteStation(station)}
                       >
                         {busyId === `station-${station.id}`
                           ? a.deleting
@@ -815,7 +909,7 @@ export function AdminDirectoryManager({
                           user.id === currentUserId ||
                           busyId === `user-${user.id}`
                         }
-                        onClick={() => deleteUser(user.id)}
+                        onClick={() => deleteUser(user)}
                       >
                         {busyId === `user-${user.id}` ? a.deleting : a.delete}
                       </button>

@@ -101,7 +101,12 @@ export default async function RootLayout({
 }>) {
   const locale = await getServerLocale();
   // Hydrate durable stations/users (Blob) into this instance before RSC reads.
-  await ensureDirectoryLoaded();
+  // Never fail the whole shell (incl. /login) if Blob is blocked/unavailable.
+  try {
+    await ensureDirectoryLoaded();
+  } catch (error) {
+    console.error("ensureDirectoryLoaded failed in root layout", error);
+  }
 
   return (
     <html

@@ -1,10 +1,23 @@
 import { BlobPreconditionFailedError, get, put } from "@vercel/blob";
+import {
+  durableBlobConfigured,
+  durableStoreConfigured,
+  forceLocalBlobFallback,
+  isBlobUnavailableError,
+} from "@/lib/db/blob-durable";
+import {
+  readSecondaryDocument,
+  secondaryDurableConfigured,
+  writeSecondaryDocument,
+} from "@/lib/db/secondary-durable";
 import { normalizeEquipment } from "@/lib/solar/equipment";
 import { ensurePlantHardware } from "@/lib/solar/plant-hardware";
 import { resolveDynamicStationOps } from "@/lib/solar/station-ops";
 import type { Role, Station, StationStatus } from "@/types";
 import type { PlantHardware } from "@/types/plant-hardware";
 import { syncCanonicalStations } from "./canonical";
+import { syncCanonicalDemoUsers } from "./demo-users-sync";
+import { mergeDirectoryMutation, toDurableDirectoryState } from "./merge";
 import {
   buildDirectoryFromSqlite,
   syncDirectoryToSqlite,
@@ -19,11 +32,17 @@ import type {
 export const DIRECTORY_DB_PATH = "directory/db.json";
 /** Pre-refactor path; still read for one-time migration. */
 export const DIRECTORY_DB_LEGACY_PATH = "ops/directory.json";
+/** Secondary durable key (Redis / Edge Config) when Blob is unavailable. */
+export const DIRECTORY_REDIS_KEY = "solarops_directory_db";
 
-const MAX_SAVE_ATTEMPTS = 8;
+const MAX_SAVE_ATTEMPTS = 16;
 
-function durableEnabled(): boolean {
-  return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+function blobEnabled(): boolean {
+  return durableBlobConfigured();
+}
+
+function secondaryEnabled(): boolean {
+  return secondaryDurableConfigured();
 }
 
 function strongEtag(etag: string | undefined): string | undefined {
@@ -36,8 +55,15 @@ async function streamToText(stream: ReadableStream): Promise<string> {
 }
 
 let memoryState: DirectoryState | null = null;
+/** Secondary store document version for CAS (undefined = missing / first write). */
+let secondaryDocVersion: number | undefined;
 /** Set when blob load had to synthesize missing plant hardware twins. */
 let lastHardwareBackfilled = false;
+
+type LoadedSecondary = LoadedDirectory & {
+  digest?: string;
+  version?: number;
+};
 
 function normalizeState(parsed: DirectoryState): NormalizedDirectory {
   let hardwareBackfilled = false;
@@ -130,7 +156,7 @@ async function readBlob(): Promise<LoadedDirectory | null> {
 }
 
 async function writeBlob(state: DirectoryState, etag: string | undefined) {
-  await put(DIRECTORY_DB_PATH, JSON.stringify(state), {
+  await put(DIRECTORY_DB_PATH, JSON.stringify(toDurableDirectoryState(state)), {
     access: "private",
     contentType: "application/json",
     addRandomSuffix: false,
@@ -140,55 +166,201 @@ async function writeBlob(state: DirectoryState, etag: string | undefined) {
   });
 }
 
+async function readSecondary(): Promise<LoadedSecondary | null> {
+  const doc = await readSecondaryDocument<DirectoryState>(DIRECTORY_REDIS_KEY);
+  if (!doc) {
+    secondaryDocVersion = undefined;
+    return null;
+  }
+  if (!doc.payload?.stations || !Array.isArray(doc.payload.users)) {
+    throw new Error("Invalid directory secondary payload");
+  }
+  const normalized = normalizeState(doc.payload);
+  secondaryDocVersion = doc.version;
+  return {
+    state: normalized.state,
+    etag: undefined,
+    hardwareBackfilled: normalized.hardwareBackfilled,
+    digest: doc.digest,
+    version: doc.version,
+  };
+}
+
+async function writeSecondary(
+  state: DirectoryState,
+  expectedVersion: number | undefined,
+  force = false,
+  digest?: string,
+) {
+  const result = await writeSecondaryDocument(
+    DIRECTORY_REDIS_KEY,
+    toDurableDirectoryState(state),
+    expectedVersion,
+    { force, digest },
+  );
+  if (!result.ok) {
+    throw new Error("SECONDARY_CAS_CONFLICT");
+  }
+  secondaryDocVersion = result.version;
+}
+
+async function loadFromSecondaryOrSeed(): Promise<DirectoryState> {
+  const loaded = await readSecondary();
+  if (loaded) {
+    memoryState = structuredClone(loaded.state);
+    lastHardwareBackfilled = loaded.hardwareBackfilled;
+    return memoryState;
+  }
+  const seeded = buildDirectoryFromSqlite();
+  syncCanonicalStations(seeded);
+  try {
+    await writeSecondary(seeded, undefined);
+  } catch (error) {
+    console.error("directory secondary seed write failed", error);
+  }
+  // Create may lose a race with another isolate — never keep a local seed
+  // over a document that already exists in the durable store.
+  const raced = await readSecondary();
+  if (raced) {
+    memoryState = structuredClone(raced.state);
+    lastHardwareBackfilled = raced.hardwareBackfilled;
+    return memoryState;
+  }
+  memoryState = seeded;
+  lastHardwareBackfilled = false;
+  return memoryState;
+}
+
 export async function loadDirectoryState(): Promise<DirectoryState> {
-  if (!durableEnabled()) {
+  if (!durableStoreConfigured()) {
     if (!memoryState) memoryState = buildDirectoryFromSqlite();
     syncCanonicalStations(memoryState);
     return memoryState;
   }
 
-  try {
-    const loaded = await readBlob();
-    if (!loaded) {
-      const seeded = buildDirectoryFromSqlite();
-      syncCanonicalStations(seeded);
-      await writeBlob(seeded, undefined);
-      memoryState = seeded;
-      lastHardwareBackfilled = false;
+  if (blobEnabled()) {
+    try {
+      const loaded = await readBlob();
+      if (!loaded) {
+        const seeded = buildDirectoryFromSqlite();
+        syncCanonicalStations(seeded);
+        try {
+          await writeBlob(seeded, undefined);
+        } catch (error) {
+          if (isBlobUnavailableError(error)) {
+            forceLocalBlobFallback(error);
+            if (secondaryEnabled()) return loadFromSecondaryOrSeed();
+          } else {
+            throw error;
+          }
+        }
+        memoryState = seeded;
+        lastHardwareBackfilled = false;
+        return memoryState;
+      }
+      memoryState = structuredClone(loaded.state);
+      lastHardwareBackfilled = loaded.hardwareBackfilled;
+      return memoryState;
+    } catch (error) {
+      if (isBlobUnavailableError(error)) {
+        forceLocalBlobFallback(error);
+        if (secondaryEnabled()) return loadFromSecondaryOrSeed();
+      } else if (memoryState) {
+        console.error("loadDirectoryState falling back to memory", error);
+        return memoryState;
+      } else {
+        throw error;
+      }
+      if (!memoryState) {
+        memoryState = buildDirectoryFromSqlite();
+        syncCanonicalStations(memoryState);
+      }
       return memoryState;
     }
-    memoryState = structuredClone(loaded.state);
-    lastHardwareBackfilled = loaded.hardwareBackfilled;
-    return memoryState;
-  } catch (error) {
-    if (memoryState) {
-      console.error("loadDirectoryState falling back to memory", error);
-      return memoryState;
-    }
-    throw error;
   }
+
+  if (secondaryEnabled()) {
+    try {
+      return await loadFromSecondaryOrSeed();
+    } catch (error) {
+      console.error(
+        "loadDirectoryState secondary failed — using SQLite/demo seed",
+        error,
+      );
+      if (!memoryState) {
+        memoryState = buildDirectoryFromSqlite();
+        syncCanonicalStations(memoryState);
+      }
+      return memoryState;
+    }
+  }
+
+  if (!memoryState) memoryState = buildDirectoryFromSqlite();
+  syncCanonicalStations(memoryState);
+  return memoryState;
 }
 
 export async function ensureDirectoryLoaded(): Promise<DirectoryState> {
-  const state = await loadDirectoryState();
-  const canonicalChanged = syncCanonicalStations(structuredClone(state));
-  if (canonicalChanged || lastHardwareBackfilled) {
-    await withDirectoryState((draft) => {
-      syncCanonicalStations(draft);
-      for (const station of draft.stations) {
-        station.hardware = ensurePlantHardware(station);
-      }
-    });
-    lastHardwareBackfilled = false;
-  }
-  const ready = memoryState ?? (await loadDirectoryState());
-  refreshDirectoryLiveStatuses();
   try {
-    syncDirectoryToSqlite(ready);
+    const state = await loadDirectoryState();
+    const emailsBefore = new Set(
+      state.users.map((u) => u.email.trim().toLowerCase()),
+    );
+    const stationNamesBefore = new Set(
+      state.stations.map((s) => s.name.trim().toLowerCase()),
+    );
+    syncCanonicalStations(state);
+    syncCanonicalDemoUsers(state);
+    lastHardwareBackfilled = false;
+    for (const station of state.stations) {
+      station.hardware = ensurePlantHardware(station);
+    }
+    memoryState = state;
+    refreshDirectoryLiveStatuses();
+    try {
+      syncDirectoryToSqlite(state);
+    } catch (error) {
+      console.error("syncDirectoryToSqlite failed", error);
+    }
+
+    // Demo/canonical rows must live in the durable store. Otherwise the admin
+    // UI lists in-memory IDs that PATCH/DELETE cannot find on Edge Config.
+    const usersAdded = state.users.some(
+      (u) => !emailsBefore.has(u.email.trim().toLowerCase()),
+    );
+    const stationsAdded = state.stations.some(
+      (s) => !stationNamesBefore.has(s.name.trim().toLowerCase()),
+    );
+    if (usersAdded || stationsAdded) {
+      try {
+        const { secondaryDurableWritable } = await import(
+          "@/lib/db/secondary-durable"
+        );
+        if (!secondaryDurableWritable() && !durableBlobConfigured()) {
+          console.error(
+            "Skipping canonical directory persist — no writable durable store (Edge Config quota / no Redis)",
+          );
+        } else {
+          await withDirectoryState((draft) => {
+            syncCanonicalStations(draft);
+            syncCanonicalDemoUsers(draft);
+          });
+        }
+      } catch (error) {
+        console.error("persist canonical directory sync failed", error);
+      }
+    }
+
+    return memoryState ?? state;
   } catch (error) {
-    console.error("syncDirectoryToSqlite failed", error);
+    console.error("ensureDirectoryLoaded hard fallback", error);
+    if (!memoryState) {
+      memoryState = buildDirectoryFromSqlite();
+      syncCanonicalStations(memoryState);
+      syncCanonicalDemoUsers(memoryState);
+    }
+    return memoryState;
   }
-  return ready;
 }
 
 export function getCachedDirectory(): DirectoryState | null {
@@ -228,10 +400,26 @@ export function refreshDirectoryLiveStatuses(cloudCoverPct = 20): void {
   }
 }
 
+function resolveMutatorResult<T>(result: T, state: DirectoryState): T {
+  if (!result || typeof result !== "object") return result;
+  const record = result as Record<string, unknown>;
+  if (typeof record.email === "string" && "role" in record) {
+    const found = state.users.find(
+      (u) => u.email === String(record.email).toLowerCase(),
+    );
+    return (found as T) ?? result;
+  }
+  if (typeof record.name === "string" && "panel_count" in record) {
+    const found = state.stations.find((s) => s.name === record.name);
+    return (found as T) ?? result;
+  }
+  return result;
+}
+
 export async function withDirectoryState<T>(
   mutator: (state: DirectoryState) => T,
 ): Promise<T> {
-  if (!durableEnabled()) {
+  if (!durableStoreConfigured()) {
     if (!memoryState) memoryState = buildDirectoryFromSqlite();
     const draft = structuredClone(memoryState);
     const result = mutator(draft);
@@ -242,23 +430,107 @@ export async function withDirectoryState<T>(
 
   let lastError: unknown;
   for (let attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt++) {
-    const loaded = await readBlob();
-    const base = loaded?.state ?? buildDirectoryFromSqlite();
-    const etag = loaded?.etag;
-    const draft = structuredClone(base);
+    let base: DirectoryState;
+    let etag: string | undefined;
+    let secondaryVersion: number | undefined;
+    let secondaryDigest: string | undefined;
+    let usingSecondary = false;
+
+    if (blobEnabled()) {
+      try {
+        const loaded = await readBlob();
+        base = loaded?.state ?? buildDirectoryFromSqlite();
+        etag = loaded?.etag;
+      } catch (error) {
+        if (isBlobUnavailableError(error)) {
+          forceLocalBlobFallback(error);
+          if (secondaryEnabled()) {
+            const loaded = await readSecondary();
+            base = loaded?.state ?? buildDirectoryFromSqlite();
+            secondaryVersion = loaded?.version;
+            secondaryDigest = loaded?.digest;
+            usingSecondary = true;
+          } else {
+            throw new Error(
+              "Directory durable store unavailable (Blob down, no secondary)",
+            );
+          }
+        } else {
+          throw error;
+        }
+      }
+    } else if (secondaryEnabled()) {
+      const loaded = await readSecondary();
+      base = loaded?.state ?? buildDirectoryFromSqlite();
+      secondaryVersion = loaded?.version;
+      secondaryDigest = loaded?.digest;
+      usingSecondary = true;
+    } else {
+      throw new Error("Directory durable store is not configured");
+    }
+
+    const draft = structuredClone(base!);
     const result = mutator(draft);
 
+    // Re-read immediately before write; merge if another isolate won the race.
+    let toWrite = draft;
+    if (usingSecondary) {
+      const latest = await readSecondary();
+      if (latest) {
+        if (
+          secondaryVersion == null ||
+          latest.version == null ||
+          latest.version !== secondaryVersion
+        ) {
+          toWrite = mergeDirectoryMutation(base!, draft, latest.state);
+          secondaryVersion = latest.version;
+          secondaryDigest = latest.digest;
+          base = latest.state;
+        }
+      }
+    }
+
     try {
-      const useEtag = attempt < MAX_SAVE_ATTEMPTS - 1 ? etag : undefined;
-      await writeBlob(draft, useEtag);
-      memoryState = draft;
-      syncDirectoryToSqlite(draft);
-      return result;
+      if (blobEnabled() && !usingSecondary) {
+        // Never drop If-Match — blind overwrites lose concurrent creates.
+        await writeBlob(toWrite, etag);
+      } else if (secondaryEnabled()) {
+        // Never force-write: Edge Config / Redis must win via CAS + merge retry.
+        await writeSecondary(toWrite, secondaryVersion, false, secondaryDigest);
+      }
+      // Re-hydrate hardware in the in-memory view after durable strip/write.
+      for (const station of toWrite.stations) {
+        station.hardware = ensurePlantHardware(station);
+      }
+      memoryState = toWrite;
+      syncDirectoryToSqlite(toWrite);
+      return resolveMutatorResult(result, toWrite);
     } catch (error) {
       lastError = error;
       if (error instanceof BlobPreconditionFailedError) {
-        await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
+        await new Promise((r) =>
+          setTimeout(r, 30 * (attempt + 1) + Math.floor(Math.random() * 40)),
+        );
         continue;
+      }
+      if (
+        error instanceof Error &&
+        error.message === "SECONDARY_CAS_CONFLICT"
+      ) {
+        await new Promise((r) =>
+          setTimeout(r, 30 * (attempt + 1) + Math.floor(Math.random() * 40)),
+        );
+        continue;
+      }
+      if (isBlobUnavailableError(error)) {
+        forceLocalBlobFallback(error);
+        if (secondaryEnabled()) {
+          // Fall through to secondary path on next attempt (blob forced local).
+          continue;
+        }
+        throw new Error(
+          "Directory durable store unavailable (Blob down, no secondary)",
+        );
       }
       throw error;
     }

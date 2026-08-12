@@ -1,18 +1,28 @@
 import { AdminDirectoryManager } from "@/components/admin/AdminDirectoryManager";
 import { AdminRoleGuide } from "@/components/admin/AdminRoleGuide";
 import { AppShell } from "@/components/layout/AppShell";
-import { getAllUsers } from "@/lib/auth/users";
 import { requirePermission } from "@/lib/auth/session";
-import { ensureDirectoryLoaded } from "@/lib/db/directory-store";
-import { getAllStations } from "@/lib/db/queries";
+import { listStations, listUsers } from "@/lib/db/directory-db";
+import type { UserPublic } from "@/types";
+import { connection } from "next/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminUsersPage() {
+  // Ensure every request hits Redis — never serve a cached RSC shell.
+  await connection();
   const user = await requirePermission("users");
-  await ensureDirectoryLoaded();
-  const users = getAllUsers();
-  const stations = getAllStations();
+  const [stations, directoryUsers] = await Promise.all([
+    listStations(),
+    listUsers(),
+  ]);
+  const users: UserPublic[] = directoryUsers.map((u) => ({
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    role: u.role,
+    created_at: u.created_at,
+  }));
 
   return (
     <AppShell

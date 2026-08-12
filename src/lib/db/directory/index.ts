@@ -20,6 +20,7 @@ export {
 } from "./store";
 
 export { syncCanonicalStations } from "./canonical";
+export { syncCanonicalDemoUsers } from "./demo-users-sync";
 export {
   buildDirectoryFromSqlite,
   syncDirectoryToSqlite,

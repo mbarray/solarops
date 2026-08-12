@@ -348,6 +348,7 @@ export interface VisualizationMessages {
     confirmDeleteUser: string;
     createStationFailed: string;
     createUserFailed: string;
+    emailAlreadyExists: string;
     updateFailed: string;
     deleteFailed: string;
     clearOpsHeading: string;
